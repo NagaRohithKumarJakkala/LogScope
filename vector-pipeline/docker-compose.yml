@@ -1,0 +1,94 @@
+# =============================================================================
+# Sprint 1 - Telemetry Pipeline (Data Acquiring Layer)
+# Docker Compose Deployment
+# =============================================================================
+
+services:
+  # -------------------------------------------
+  # Vector Edge Agent
+  # Core telemetry pipeline processor
+  # -------------------------------------------
+  vector:
+    image: timberio/vector:latest-alpine
+    container_name: vector-agent
+    volumes:
+      - ./vector.toml:/etc/vector/vector.toml:ro
+      - ./configs.d:/etc/vector/configs.d:ro
+      - ./certs:/certs:ro
+      - ./buffers:/var/lib/vector/buffer
+      - /var/log:/var/log:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # for http as well [fixed it after the issue from vector.toml 's address change]
+      - "8686:8686"   # Vector API (health/metrics)
+      - "5140:5140"   # Legacy syslog
+      - "9001:9001"   # Legacy Raw TCP Socket
+    # the below has been commented by psk - > cause of the error : error: unrecognized subcommand 'vector', 
+    # But the Vector Docker image already uses vector as the entrypoint so docker is effecively running  ```vector vector --config /etc/vector/vector.toml```
+    # command: ["vector", "--config", "/etc/vector/vector.toml", "--watch-config"]
+    # commenting the below since: " The error:```Input "legacy_http" for transform "t0_filter" doesn't match any components``` means Vector cannot find the legacy_http source.", hence Instead of reintroducing the deprecated [config] block, we should load both config files explicitly in Docker
+    # command: ["--config", "/etc/vector/vector.toml", "--watch-config"]
+    command:
+      - "--config"
+      - "/etc/vector/vector.toml"
+      - "--config"
+      - "/etc/vector/configs.d/*.toml"
+      - "--watch-config"
+    # the above tells Vector to load: vector.toml and configs.d/legacy.toml
+    
+    depends_on:
+      - dummy-lb
+      - legacy-server
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
+    restart: unless-stopped
+
+  # -------------------------------------------
+  # Dummy Load Balancer (Upstream Sink Target)
+  # Simulates downstream L4/L7 ingestion tier
+  # -------------------------------------------
+  dummy-lb:
+    build: ./dummy-lb
+    container_name: dummy-lb
+    volumes:
+      - ./certs:/certs:ro
+    ports:
+      - "9000:9000"
+    environment:
+      - CERT_DIR=/certs
+      - PORT=9000
+    restart: unless-stopped
+
+  # -------------------------------------------
+  # Legacy Mock Server
+  # Simulates legacy system with JSON API
+  # -------------------------------------------
+  legacy-server:
+    build: ./legacy-server
+    container_name: legacy-server
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # -------------------------------------------
+  # OTel Demo App (Optional)
+  # Generates sample OTLP telemetry for testing
+  # -------------------------------------------
+  otel-demo:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest
+    container_name: otel-demo
+    command:
+      - logs
+      - --otlp-endpoint=vector:4317
+      - --otlp-insecure
+      - --duration=300s
+      - --rate=5000
+      - --service=demo-microservice
+      - --body="Sample log message from demo service user@test.com card 4111111111111111"
+    depends_on:
+      - vector
+    profiles:
+      - demo

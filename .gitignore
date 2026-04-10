@@ -1,0 +1,60 @@
+# === IDE / OS ===
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# === Python ===
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# === Java / Flink ===
+ingestion-layer/flink/target/
+*.class
+*.jar
+!ingestion-layer/flink/target/*.jar
+
+# === TLS Certificates ===
+certs/
+*.pem
+*.key
+*.crt
+*.csr
+
+# === Vector Buffers ===
+vector-pipeline/buffers/
+**/buffer_data/
+
+# === Docker data volumes ===
+data/
+*_data/
+clickhouse_data/
+redpanda_data/
+
+# === Environment ===
+.env
+.env.*
+!.env.example
+
+# === Windows reserved device names ===
+nul
+
+# === Logs ===
+*.log
+
+# === Archive ===
+*.tar.gz
+*.zip

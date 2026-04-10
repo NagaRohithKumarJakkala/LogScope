@@ -1,0 +1,115 @@
+{
+  "id": null,
+  "uid": "ingestion-overview",
+  "title": "IDOP Ingestion Layer Overview",
+  "tags": ["idop", "ingestion"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Vector Events In/s",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum by(component_id) (rate(vector_component_received_events_total[1m]))",
+          "legendFormat": "{{component_id}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "title": "Vector Events Out/s",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum by(component_id) (rate(vector_component_sent_events_total[1m]))",
+          "legendFormat": "{{component_id}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+    },
+    {
+      "id": 3,
+      "title": "Redpanda Topic Throughput (bytes/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum by(redpanda_topic) (rate(redpanda_kafka_request_bytes_total{redpanda_namespace=\"kafka\"}[1m]))",
+          "legendFormat": "{{redpanda_topic}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
+    },
+    {
+      "id": 4,
+      "title": "ClickHouse Inserted Rows/s",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "rate(ClickHouseProfileEvents_InsertedRows[1m])",
+          "legendFormat": "rows/s"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+    },
+    {
+      "id": 5,
+      "title": "Redpanda Consumer Lag (messages behind)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum by(redpanda_group, redpanda_topic) (\n  redpanda_kafka_max_offset{redpanda_namespace=\"kafka\"}\n  - on(redpanda_topic, redpanda_partition) group_right(redpanda_group)\n  redpanda_kafka_consumer_group_committed_offset\n)",
+          "legendFormat": "{{redpanda_group}} / {{redpanda_topic}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 }
+    },
+    {
+      "id": 6,
+      "title": "Routing Rates — Hot / Cold / DLQ",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "rate(vector_component_sent_events_total{component_id=\"redpanda_hot\"}[1m])",
+          "legendFormat": "hot"
+        },
+        {
+          "expr": "rate(vector_component_sent_events_total{component_id=\"redpanda_cold\"}[1m])",
+          "legendFormat": "cold"
+        },
+        {
+          "expr": "rate(vector_component_sent_events_total{component_id=\"redpanda_dlq\"}[1m])",
+          "legendFormat": "dlq"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 }
+    },
+    {
+      "id": 7,
+      "title": "Flink Running Jobs & Envoy Active Connections",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "flink_jobmanager_numRunningJobs",
+          "legendFormat": "Flink Running Jobs"
+        },
+        {
+          "expr": "envoy_http_downstream_cx_active{envoy_http_conn_manager_prefix=\"ingestion_http\"}",
+          "legendFormat": "Envoy Active Connections"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 }
+    }
+  ]
+}

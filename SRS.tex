@@ -1,0 +1,540 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{hyperref}
+\usepackage{tocloft}
+\usepackage{longtable}
+\usepackage{amsmath}
+
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+
+\title{Software Requirements Specification\\for\\Intelligence-Driven Observability Platform}
+\author{
+    \textbf{Group Members:} \\[0.5cm]
+    Kudumula Gopi Charan Reddy (\href{mailto:ma23btech11015@iith.ac.in}{MA23BTECH11015}) \\
+     Kasturi Sai Rishi (\href{mailto:cs23btech11024@iith.ac.in}{CS23BTECH11024}) \\
+    Krapa Sandeep (\href{mailto:cs23btech11027@iith.ac.in}{CS23BTECH11027}) \\
+    Pakki Sai Kaushik (\href{mailto:ai23btech11017@iith.ac.in}{AI23BTECH11017}) \\
+     Muvvala Sairam Suhas (\href{mailto:cs23btech11038@iith.ac.in}{CS23BTECH11038}) \\
+    Jakkala Naga Rohith Kumar (\href{mailto:cs23btech11021@iith.ac.in}{CS23BTECH11021})
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\newpage
+
+\tableofcontents
+\newpage
+
+\section*{Revision History}
+\addcontentsline{toc}{section}{Revision History}
+\begin{longtable}{|p{3cm}|p{2cm}|p{8cm}|p{2cm}|}
+\hline
+\textbf{Name} & \textbf{Date} & \textbf{Reason For Changes} & \textbf{Version} \\
+\hline
+Group 17 & \today & Initial Draft Generation & 1.0 \\
+\hline
+\end{longtable}
+\newpage
+\section{Introduction}
+
+\subsection{Purpose}
+This Software Requirements Specification (SRS) defines the functional and nonfunctional requirements for Release 1.0 of the \textbf{Intelligence-Driven Observability Platform (IDOP)}. 
+
+This document specifies the system architecture, interfaces, constraints, and operational characteristics governing:
+
+\begin{itemize}
+    \item Edge-based telemetry collection
+    \item Distributed stream ingestion and processing
+    \item Machine learning inference and anomaly detection
+    \item Columnar storage using ClickHouse
+    \item Predictive visualization and remediation interfaces
+\end{itemize}
+
+This SRS serves as the authoritative reference for system implementation, verification, validation, and acceptance.
+
+\subsection{Document Conventions}
+This document adheres to IEEE 29148 SRS conventions.
+
+\begin{itemize}
+    \item Mandatory requirements are expressed using the term \textbf{``shall.''}
+    \item Recommended practices are expressed using \textbf{``should.''}
+    \item Optional capabilities are expressed using \textbf{``may.''}
+    \item All requirements are written to satisfy the SMART criteria (Specific, Measurable, Achievable, Relevant, Time-bound).
+    \item Higher-level requirement priorities are inherited by subordinate requirements unless explicitly overridden.
+\end{itemize}
+
+Subsystem names (Edge, Ingestion, ML, Storage, Visualization) are capitalized when referencing architectural components.
+
+\subsection{Intended Audience and Reading Suggestions}
+This document is intended for:
+
+\begin{itemize}
+    \item Systems Engineers
+    \item Backend Developers
+    \item Data Engineers
+    \item Machine Learning Engineers
+    \item Site Reliability Engineers (SREs)
+    \item DevOps and Infrastructure Teams
+\end{itemize}
+
+Readers should review the \textbf{Overall Description} section to understand architectural context before proceeding to detailed subsystem requirements.
+
+\subsection{Project Scope}
+The Intelligence-Driven Observability Platform is a distributed, business-critical telemetry analysis system designed to ingest, process, and analyze high-volume logs, metrics, and traces in real time.
+
+The system shall:
+
+\begin{itemize}
+    \item Perform large-scale telemetry ingestion with minimal latency
+    \item Apply topology-aware machine learning models for predictive anomaly detection
+    \item Enable automated, policy-controlled remediation workflows
+\end{itemize}
+
+The primary business objective of Release 1.0 is to reduce \textbf{Mean Time To Resolution (MTTR)} through proactive failure detection and automated root cause analysis.
+
+This release establishes the foundational architecture for an extensible predictive observability ecosystem.
+
+\subsection{References}
+This SRS references the following standards and documentation:
+
+\begin{itemize}
+    \item W3C Trace Context Specification
+    \item OpenTelemetry (OTel) Specification
+    \item Datadog Vector Documentation
+    \item Redpanda Streaming Platform Documentation
+    \item ClickHouse ReplicatedMergeTree Engine Documentation
+    \item vis.gl / deck.gl Visualization Framework
+\end{itemize}
+
+\section{Overall Description}
+
+\subsection{Product Perspective}
+The Intelligence-Driven Observability Platform is a new, distributed observability system composed of loosely coupled, horizontally scalable services.
+
+The architecture integrates:
+
+\begin{itemize}
+    \item Edge telemetry collection agents
+    \item A distributed streaming ingestion layer
+    \item Real-time machine learning inference services
+    \item Columnar storage clusters
+    \item GPU-accelerated visualization interfaces
+\end{itemize}
+
+This SRS defines the complete system architecture and specifies the high-throughput interfaces between these subsystems.
+
+\subsection{Product Features}
+The platform provides the following high-level capabilities:
+
+\begin{itemize}
+    \item High-throughput log and metric ingestion
+    \item Real-time stream aggregation and enrichment
+    \item Automated machine learning-based anomaly detection
+    \item Topology-aware root cause analysis
+    \item Policy-driven automated remediation
+    \item GPU-accelerated visualization of high-dimensional telemetry clusters
+\end{itemize}
+
+Detailed functional requirements are organized by architectural module (Edge, Ingestion, ML, Storage, Visualization).
+
+\subsection{User Classes and Characteristics}
+The system supports the following user classes:
+
+\begin{itemize}
+    \item \textbf{Site Reliability Engineers (SREs)} — Require high-throughput data access, anomaly alerts, and automated remediation tooling.
+    \item \textbf{Infrastructure Teams} — Require visibility into cluster health and distributed system performance.
+    \item \textbf{Application Developers} — Primarily utilize the platform for debugging, trace inspection, and performance analysis.
+\end{itemize}
+
+SRE users are expected to have advanced knowledge of distributed systems and production infrastructure.
+
+\subsection{Operating Environment}
+The system shall operate in a containerized Linux environment orchestrated via Docker and Kubernetes.
+
+Infrastructure requirements include:
+
+\begin{itemize}
+    \item NVMe SSD storage for streaming buffers and log segments
+    \item High-throughput networking (10GbE or higher)
+    \item GPU-enabled NVIDIA instances for ML inference and visualization acceleration
+\end{itemize}
+
+\subsection{Design and Implementation Constraints}
+The following constraints apply:
+
+\begin{itemize}
+    \item The Edge Vector agent shall consume no more than 2 CPU cores per host.
+    \item Inter-service communication shall use gRPC with Protocol Buffers serialization.
+    \item The streaming layer shall maintain compatibility with the Kafka API.
+    \item Storage shall use ClickHouse ReplicatedMergeTree engines for distributed consistency.
+\end{itemize}
+
+Primary implementation languages include Rust (Edge Agent), C++ (Streaming and Storage), and Python (ML pipeline).
+
+\subsection{User Documentation}
+The system shall be delivered with:
+
+\begin{itemize}
+    \item OpenAPI-based API documentation
+    \item Integration runbooks for OpenTelemetry SDK instrumentation
+    \item Operational deployment guides
+    \item A user manual for the custom React/deck.gl visualization interface
+\end{itemize}
+
+\subsection{Assumptions and Dependencies}
+The following assumptions apply:
+
+\begin{itemize}
+    \item Upstream applications are instrumented using OpenTelemetry SDKs compliant with W3C Trace Context.
+    \item Network partitions shall not exceed the buffering capacity of edge-local storage.
+    \item The machine learning inference pipeline depends on the stable availability of the all-MiniLM-L6-v2 ONNX model.
+\end{itemize}
+
+\section{System Features}
+
+\subsection{Data Collection (The Edge)}
+
+\subsubsection{Description and Priority}
+\textbf{Priority:} Critical.
+
+This module is responsible for lightweight, non-intrusive telemetry extraction from application nodes. Its primary objective is to offload logs, traces, and metrics with minimal CPU, memory, and I/O footprint while guaranteeing bounded resource usage and graceful degradation under failure conditions.
+
+Based on the edge pipeline architecture, it acts as the primary router, transforming and buffering telemetry from modern microservices and legacy APIs before securely transmitting it to a stateless remote ingestion tier.
+
+\subsubsection{Functional Requirements}
+
+\paragraph{Must Have (Critical Core Features)}
+These are the non-negotiable requirements necessary to achieve the baseline architecture.
+
+\begin{itemize}
+    \item \textbf{REQ-1.1 (Modern Ingestion):} The edge agent shall expose an OTLP gRPC listener on port 4317 and support HTTP/2 multiplexing to receive data pushed natively from modern Application Containers (OTel SDKs).
+    \item \textbf{REQ-1.2 (Trace Context):} The system shall enforce W3C Trace Context propagation and automatically inject the \texttt{traceparent} header containing \texttt{trace\_id} and \texttt{span\_id} into outgoing requests.
+    \item \textbf{REQ-1.3 (Categorization \& Filtering - T0):} The agent shall implement a preliminary categorization transform (Transform 0) to filter incoming events, dropping irrelevant or unauthorized payloads entirely to save downstream processing.
+    \item \textbf{REQ-1.4 (PII Masking - T2):} PII masking shall be implemented prior to buffering using an Aho-Corasick automaton with guaranteed time complexity $O(n+m+z)$.
+    \item \textbf{REQ-1.5 (Dynamic Configuration):} The agent shall support hot-reloading of its HTTP source configurations when the Application Manager drops updated config files into \texttt{/etc/vector/configs.d/}.
+    \item \textbf{REQ-1.6 (Secure Upstream Sink):} The agent shall forward processed telemetry to a remote stateless ingestion tier (e.g., L4/L7 Load Balancer) using an HTTP2/gRPC upstream sink over mTLS.
+    \item \textbf{REQ-1.7 (Failover Buffering):} During network failure or ingestion tier unavailability, the agent shall spill over memory buffers to disk (\texttt{/var/lib/vector/buffers}) using disk-backed queues.
+    \item \textbf{REQ-1.8 (Batch Flushing):} Telemetry batches in the memory buffer shall flush to the upstream sink when the payload size reaches 1 MB OR 500 milliseconds have elapsed, whichever occurs first.
+\end{itemize}
+
+\paragraph{Should Have (Important for Stability \& Normalization)}
+These features ensure the system maintains clean data and protects the host node.
+
+\begin{itemize}
+    \item \textbf{REQ-1.9 (Standardized Schema \& Normalization - T1):} The agent shall normalize all outgoing telemetry payloads (Transform 1) to conform to the standardized schema:
+    \begin{itemize}
+        \item timestamp (epoch nanoseconds)
+        \item trace\_id (16-byte hex)
+        \item span\_id (8-byte hex)
+        \item service.name
+        \item severity.text
+        \item body (log message)
+    \end{itemize}
+    \item \textbf{REQ-1.10 (High-Cardinality Control):} During normalization, the agent shall remove unapproved high-cardinality attributes from top-level labels and append them into the JSON body field.
+    \item \textbf{REQ-1.11 (Resource Limits):} The agent shall enforce CPU affinity limits of a maximum of 2 cores via cgroup constraints.
+    \item \textbf{REQ-1.12 (Backpressure):} If disk buffer utilization exceeds 95\%, the agent shall apply backpressure to upstream SDKs rather than consume unbounded disk or memory space.
+\end{itemize}
+
+\paragraph{Complementary (Nice to Have / Legacy Support)}
+These features support older systems or provide edge-case resilience.
+
+\begin{itemize}
+    \item \textbf{REQ-1.13 (Legacy Polling):} The agent shall support HTTP Client Polling to periodically pull raw JSON or text from Legacy Third-Party APIs.
+    \item \textbf{REQ-1.14 (File-Tailing Persistence):} For any remaining file-tailing sources, the agent shall persist checkpoint state (inode + offset) to ensure at-least-once delivery upon agent restart.
+\end{itemize}
+
+\subsubsection{Non-Functional Requirements}
+
+\begin{itemize}
+    \item \textbf{Throughput:} The edge agent shall process a minimum of 50,000 events/sec per node.
+    \item \textbf{Memory Bounding:} Peak memory utilization (including the primary memory buffer) shall not exceed 512 MB.
+    \item \textbf{Host Protection:} The agent shall never cause host OOM (Out of Memory) termination under any load or upstream failure condition.
+    \item \textbf{Processing Latency:} PII masking (T2) latency overhead shall not exceed 2 ms per 1,000 log lines.
+\end{itemize}
+
+\subsection{Ingestion \& Stream Processing}
+
+\subsubsection{Description and Priority}
+\textbf{Priority:} Critical.
+
+This module is responsible for intelligent routing, durable buffering, and stateful stream processing of all observability data. It ensures that critical metrics and anomalous traces are rapidly processed for Root Cause Prediction (RCP), while high-volume logs are efficiently routed to cost-effective long-term storage without losing contextual integrity.
+
+\subsubsection{Functional Requirements}
+
+\paragraph{Must Have (Critical Core Features)}
+These requirements establish the foundational data routing, buffering, and base analytics capabilities required to operate the pipeline.
+
+\begin{itemize}
+    \item \textbf{REQ-2.1 (Data Type Routing):} The aggregator shall route metrics, anomalous traces, and ML-flagged events to the Hot Path (\texttt{telemetry-hot}), and all raw structured logs and normal traces to the Cold Path (\texttt{telemetry-cold}).
+    \item \textbf{REQ-2.2 (Partitioning):} The ingestion buffer (Redpanda) shall partition incoming messages by \texttt{trace\_id} using consistent hashing (MurmurHash2) to ensure strict event ordering per request.
+    \item \textbf{REQ-2.3 (Durability):} All Redpanda telemetry topics shall maintain a replication factor of 3 and enforce \texttt{acks=all} from the producers.
+    \item \textbf{REQ-2.4 (Cold Consumer \& Analytics Batching):} The ClickHouse Kafka Engine shall operate as a consumer group. Telemetry shall be aggregated via a Materialized View and batched into a minimum of 100,000 rows or flushed every 5 seconds before insertion into the MergeTree storage.
+    \item \textbf{REQ-2.5 (Hot Consumer \& Windows):} The Apache Flink cluster shall consume from the \texttt{telemetry-hot} topic, computing 1-minute error rates and threshold alerts using event-time semantics via stateful tumbling windows.
+\end{itemize}
+
+\paragraph{Should Have (Important for ML, Correctness \& Stability)}
+These features enable the Root Cause Prediction (RCP) pipeline and ensure fault-tolerant, exactly-once data processing.
+
+\begin{itemize}
+    \item \textbf{REQ-2.6 (Feature Evaluation \& Sampling):} The Vector Aggregator tier shall evaluate pre-parsed JSON fields and execute tail-based sampling to buffer and flag anomalous distributed traces across microservices.
+    \item \textbf{REQ-2.7 (Anomaly Context Look-Up):} Upon detecting a statistical anomaly in the hot stream, Flink shall execute a dynamic query against ClickHouse MergeTree storage to fetch historical log context for the specific time window and service.
+    \item \textbf{REQ-2.8 (RCP Output):} Flink shall bundle the anomalous stream events with the fetched ClickHouse context and publish the enriched payload to the \texttt{telemetry-ml-features} topic for the Python ML pipeline.
+    \item \textbf{REQ-2.9 (Offset Commits):} Consumer offsets for ClickHouse and Flink shall only be committed after a successful durable flush to their respective state backends or storage.
+    \item \textbf{REQ-2.10 (Event-Time Watermarking):} Flink shall implement event-time watermarking with a 60-second grace period to manage late-arriving metrics and trace data.
+\end{itemize}
+
+\paragraph{Complementary (Nice to Have / Edge Cases)}
+These features provide operational safety nets for invalid or malformed telemetry.
+
+\begin{itemize}
+    \item \textbf{REQ-2.11 (Dead Letter Queue):} Invalid data or parsing failures evaluated at the aggregator level shall be routed to a dedicated Dead Letter Queue (\texttt{telemetry-dlq}) with a 7-day retention policy for manual inspection.
+\end{itemize}
+
+\subsubsection{Non-Functional Requirements}
+
+\begin{itemize}
+    \item \textbf{Throughput:} The overall ingestion and routing layer shall sustain a minimum of 2 million events/sec cluster-wide.
+    \item \textbf{Latency Limits:} Maximum end-to-end buffering latency for the Hot Path (Edge to Flink) shall not exceed 2 seconds under normal load.
+    \item \textbf{Storage Economics:} The Redpanda cluster shall utilize fast NVMe storage for the Hot Path topics, and seamlessly offload Cold Path topics (\texttt{telemetry-cold}) to S3-compatible object storage via Infinite Tiered Storage.
+    \item \textbf{Horizontal Scalability:} The system shall support horizontal scaling across all tiers, ensuring the number of Kafka/Redpanda partitions is always $\geq$ the number of downstream consumer threads.
+\end{itemize}
+
+\subsection{Machine Learning Pipeline}
+
+\subsubsection{Description and Priority}
+Priority: Critical.
+
+This module is responsible for extracting structured templates from raw logs, encoding data into unified representations, detecting anomalies, performing topology-aware root cause analysis (RCA), and triggering AI-assisted remediations.
+
+\subsubsection{Functional Requirements}
+
+\begin{itemize}
+
+\item \textbf{REQ-3.1:} The system shall automatically extract structured log templates from raw log entries and assign a unique identifier to each template.
+
+\item \textbf{REQ-3.2:} The system shall encode these unique log templates into mathematical representations (embeddings) using an appropriate text-encoding model.
+
+\item \textbf{REQ-3.3:} The pipeline shall fuse text embeddings, numerical metrics, and trace data into a unified representation before passing it to the anomaly detection model.
+
+\item \textbf{REQ-3.4:} The sequence/anomaly model shall output a calculated likelihood of failure (probability score) alongside a predicted error classification.
+
+\item \textbf{REQ-3.5:} Upon breaching a configurable anomaly threshold, the system shall dynamically construct a dependency graph or topology map derived from active trace spans.
+
+\item \textbf{REQ-3.6:} The Root Cause Analysis (RCA) model shall evaluate the dependency graph to identify and rank the most likely failing components.
+
+\item \textbf{REQ-3.7:} The system shall implement a fail-open mechanism: if the inference server exceeds a configurable latency threshold (e.g., 50 ms), the system shall bypass the ML check and default to a zero failure probability to prevent blocking operations.
+
+\item \textbf{REQ-3.8:} All ML inference requests shall be executed asynchronously against a dedicated model serving infrastructure.
+
+\item \textbf{REQ-3.9:} Remediation actions proposed by the AI shall require explicit human approval for high-impact operations (e.g., rollbacks, scale-downs, traffic rerouting).
+
+\end{itemize}
+
+\subsubsection{Non-Functional Requirements}
+
+\begin{itemize}
+\item End-to-end ML evaluation latency shall not exceed a defined target (e.g., 100 ms) at the 99th percentile (P99).
+\item The inference server shall utilize configurable dynamic batching windows to optimize throughput without violating latency SLAs.
+\item Trace session states shall expire and be purged after a configurable period of inactivity (e.g., 30 seconds).
+\item Consumer lag on the data ingestion stream shall automatically trigger the horizontal scaling of ML inference pods.
+\end{itemize}
+
+\subsection{Data Storage Layer}
+
+\subsubsection{Description and Priority}
+Priority: Critical.
+
+This module provides highly optimized, highly available storage for the logging pipeline. It utilizes a dual-storage architecture: an analytical database for structured log retention and time-series queries, and a dedicated vector database for semantic similarity search.
+
+\subsubsection{Functional Requirements}
+
+\begin{itemize}
+
+\item \textbf{REQ-4.1:} The analytical database shall use a highly available, replicated storage engine to ensure data durability across the cluster.
+
+\item \textbf{REQ-4.2:} Raw logs shall be physically sorted and partitioned on disk by key dimensions (e.g., service name, timestamp, and severity) to optimize read performance.
+
+\item \textbf{REQ-4.3:} The system shall implement probabilistic data structures (such as Bloom filters) on highly queried identifiers (e.g., trace IDs) to accelerate point lookups and reduce disk I/O.
+
+\item \textbf{REQ-4.4:} Semantic vector embeddings extracted from logs shall be stored in a dedicated, purpose-built vector database configured for efficient approximate nearest neighbor (ANN) search.
+
+\item \textbf{REQ-4.5:} Data ingestion into the storage layer shall be executed asynchronously or in optimized micro-batches to maximize write throughput and prevent locking.
+
+\item \textbf{REQ-4.6:} The system shall enforce a tiered storage lifecycle policy, automatically migrating historical data to cost-effective object storage after a configurable hot-retention period.
+
+\item \textbf{REQ-4.7:} The storage layer shall ensure idempotent write operations to prevent data duplication in the event of upstream network retries.
+
+\end{itemize}
+
+\subsubsection{Non-Functional Requirements}
+
+\begin{itemize}
+\item Point-lookup query latency for specific traces shall not exceed a strict, configurable threshold (e.g., 100 ms).
+\item Both the analytical and vector database clusters shall tolerate a single-node failure without data loss or service interruption.
+\item The memory footprint of the vector database index shall be closely monitored and optimized to remain within a safe operational threshold of available system RAM.
+\item Distributed analytical queries across historical data shall complete within a defined SLA (e.g., 5 seconds) under normal system load.
+\end{itemize}
+
+\subsection{Querying \& Representation}
+
+\subsubsection{Description and Priority}
+Priority: Medium.
+
+This module provides the user interface, monitoring dashboards, and high-dimensional anomaly exploration tools required to interact with the underlying data storage and machine learning insights.
+
+\subsubsection{Functional Requirements}
+
+\begin{itemize}
+
+\item \textbf{REQ-5.1:} The system shall perform offline dimensionality reduction on high-dimensional vector embeddings to facilitate 2D or 3D visual exploration, storing the resulting coordinates in an optimized format.
+
+\item \textbf{REQ-5.2:} The frontend application shall retrieve large-scale projection and visualization data using optimized, compressed binary streams to minimize network latency and parsing overhead.
+
+\item \textbf{REQ-5.3:} The visualization layer shall utilize hardware-accelerated rendering techniques to maintain fluid interactive frame rates (e.g., 60 FPS) when displaying massive datasets (e.g., up to 1 million active data points).
+
+\item \textbf{REQ-5.4:} The API gateway shall enforce configurable query timeout thresholds to prevent long-running analytical queries from exhausting system resources.
+
+\item \textbf{REQ-5.5:} System monitoring and operational dashboards shall be restricted to querying pre-computed materialized views or aggregated metric tables, explicitly prohibiting heavy analytical queries against raw log data.
+
+\end{itemize}
+
+\subsubsection{Non-Functional Requirements}
+
+\begin{itemize}
+\item The API layer shall enforce strict, configurable payload size limits (e.g., rejecting payloads exceeding 50 MB) to protect frontend memory limits.
+\item System alerting mechanisms shall evaluate statistically significant spikes or sustained trends in anomaly rates, rather than alerting on isolated, individual anomaly events.
+\item The user interface shall employ asynchronous processing to remain fully responsive and avoid main-thread blocking during the fetching and rendering of large datasets.
+\item The visualization engine shall employ visual density management techniques (e.g., dynamic opacity, clustering, or additive blending) to prevent data occlusion and over-plotting.
+\end{itemize}
+
+\section{External Interface Requirements}
+
+\subsection{User Interfaces}
+
+\subsubsection{Grafana Dashboard Interface}
+\begin{itemize}
+    \item \textbf{UI-1:} The system shall provide a Grafana dashboard for RED (Rate, Errors, Duration) metrics.
+    \item \textbf{UI-2:} Grafana shall connect to ClickHouse using a read-only service account with enforced query quotas (max\_execution\_time, max\_memory\_usage).
+    \item \textbf{UI-3:} Dashboard refresh intervals shall not be lower than 5 seconds to prevent database overload.
+    \item \textbf{UI-4:} Alert rules shall support burn-rate based alerting for anomaly spikes.
+\end{itemize}
+
+\subsubsection{Custom Predictive Visualization Interface}
+\begin{itemize}
+    \item \textbf{UI-5:} A Next.js-based web application shall provide anomaly cluster visualization.
+    \item \textbf{UI-6:} The frontend shall retrieve projection data via a backend API gateway and shall not directly connect to ClickHouse.
+    \item \textbf{UI-7:} The visualization layer shall utilize GPU acceleration via WebGL to render up to 1 million data points.
+    \item \textbf{UI-8:} The API gateway shall enforce strict request timeouts (10 seconds) and payload limits (50 MB).
+\end{itemize}
+
+\subsection{Hardware Interfaces}
+
+\begin{itemize}
+    \item \textbf{HW-1:} Redpanda brokers shall utilize NVMe SSD storage for log segment persistence.
+    \item \textbf{HW-2:} ClickHouse hot storage shall reside on NVMe SSD volumes.
+    \item \textbf{HW-3:} ML inference services shall run on GPU-enabled nodes supporting CUDA-compatible NVIDIA GPUs.
+    \item \textbf{HW-4:} Edge agents shall operate within containerized Linux environments with cgroup CPU and memory constraints.
+\end{itemize}
+
+\subsection{Software Interfaces}
+
+\begin{itemize}
+    \item \textbf{SW-1:} The system shall integrate with OpenTelemetry SDKs using OTLP over gRPC.
+    \item \textbf{SW-2:} The edge agent shall communicate with Redpanda using the Kafka TCP protocol.
+    \item \textbf{SW-3:} Aggregator services shall insert data into ClickHouse using HTTP or Native TCP bulk endpoints.
+    \item \textbf{SW-4:} Stream processors shall perform asynchronous gRPC calls to the inference server.
+    \item \textbf{SW-5:} AI remediation services shall interface with infrastructure APIs via authenticated HTTPS calls.
+\end{itemize}
+
+\subsection{Communications Interfaces}
+
+\begin{itemize}
+    \item \textbf{COM-1:} Telemetry ingestion shall use gRPC over HTTP/2 with Protocol Buffers serialization.
+    \item \textbf{COM-2:} Internal message buffering shall use Kafka-compatible TCP protocols.
+    \item \textbf{COM-3:} All inter-service communication shall be encrypted using TLS 1.2 or higher.
+    \item \textbf{COM-4:} Mutual TLS (mTLS) shall be enforced for all intra-cluster communications.
+\end{itemize}
+
+\section{Other Nonfunctional Requirements}
+
+\subsection{Performance Requirements}
+
+\begin{itemize}
+    \item \textbf{PERF-1:} The edge agent shall process a minimum of 50,000 events per second per node.
+    \item \textbf{PERF-2:} The ingestion layer shall sustain 2 million events per second cluster-wide.
+    \item \textbf{PERF-3:} ClickHouse shall support trace lookup queries within 100 ms at P95 latency.
+    \item \textbf{PERF-4:} ML inference latency shall not exceed 100 ms at P99.
+    \item \textbf{PERF-5:} Visualization rendering shall maintain 60 FPS when displaying 1 million points.
+\end{itemize}
+
+\subsection{Safety Requirements}
+
+\begin{itemize}
+    \item \textbf{SAFE-1:} AI-driven remediation shall require human-in-the-loop authorization for high-impact infrastructure actions.
+    \item \textbf{SAFE-2:} Automated remediation shall implement rate limiting to prevent cascading failures.
+    \item \textbf{SAFE-3:} The system shall fail open in the event of ML subsystem unavailability.
+\end{itemize}
+
+\subsection{Security Requirements}
+
+\begin{itemize}
+    \item \textbf{SEC-1:} All services shall implement Role-Based Access Control (RBAC).
+    \item \textbf{SEC-2:} All data in transit shall be encrypted using TLS.
+    \item \textbf{SEC-3:} Access to ClickHouse shall be restricted via IP allowlists and credential-based authentication.
+    \item \textbf{SEC-4:} Sensitive fields shall be masked at the edge prior to leaving the application host.
+    \item \textbf{SEC-5:} API gateway endpoints shall implement OAuth2 or JWT-based authentication.
+\end{itemize}
+
+\subsection{Software Quality Attributes}
+
+\subsubsection{Reliability}
+\begin{itemize}
+    \item The system shall guarantee at-least-once delivery semantics.
+    \item Redpanda topics shall use replication factor of 3.
+    \item ClickHouse shall use ReplicatedMergeTree with Keeper-based consensus.
+\end{itemize}
+
+\subsubsection{Availability}
+\begin{itemize}
+    \item The platform shall tolerate single-node failures without service interruption.
+    \item Target system availability shall be 99.9\% uptime.
+\end{itemize}
+
+\subsubsection{Scalability}
+\begin{itemize}
+    \item The system shall scale horizontally by increasing Kafka partitions and consumer replicas.
+    \item ClickHouse shall support distributed sharding with linear read scalability.
+\end{itemize}
+
+\subsubsection{Maintainability}
+\begin{itemize}
+    \item All services shall expose Prometheus-compatible health metrics.
+    \item Logs shall include correlation IDs for traceability.
+\end{itemize}
+
+\section{Other Requirements}
+
+\begin{itemize}
+    \item \textbf{RET-1:} The system shall retain 7 days of telemetry on NVMe hot storage.
+    \item \textbf{RET-2:} Telemetry older than 7 days shall be automatically migrated to S3-compatible object storage.
+    \item \textbf{RET-3:} Data retention policies shall be configurable per environment.
+\end{itemize}
+
+
+\section*{Appendix A: Glossary}
+\addcontentsline{toc}{section}{Appendix A: Glossary}
+\begin{itemize}
+    \item \textbf{UMAP}: Uniform Manifold Approximation and Projection; a dimensionality reduction technique for high-dimensional data.
+    \item \textbf{GAT}: Graph Attention Network; a neural network architecture for graph-structured data.
+    \item \textbf{DLQ}: Dead Letter Queue; a message queue used for handling failed message processing.
+    \item \textbf{RCA}: Root Cause Analysis; identification of the primary source of system failure.
+    \item \textbf{OTLP}: OpenTelemetry Protocol used for telemetry transport.
+\end{itemize}
+
+\end{document}

@@ -1,0 +1,5 @@
+pytest>=8.0
+requests>=2.31
+kafka-python>=2.0
+clickhouse-connect>=0.7
+python-snappy>=0.7

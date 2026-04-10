@@ -1,0 +1,146 @@
+# ─────────────────────────────────────────────────────────────
+# Vector Aggregator Configuration (Integration Build)
+#
+# Identical to the production vector.yaml EXCEPT for one addition:
+#   edge_tcp source on port 9000 — accepts the edge agent's
+#   TCP socket JSON output directly (no protocol translation).
+#
+# The edge agent's sink targets "dummy-lb:9000" (TCP/JSON).
+# In the integration docker-compose, vector-aggregator is
+# aliased as "dummy-lb" on the network, so this source
+# receives the edge agent's output on port 9000.
+# ─────────────────────────────────────────────────────────────
+
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: "0.0.0.0:8686"
+
+sources:
+  # OTLP gRPC receiver (from Edge agents via Envoy)
+  otlp_grpc:
+    type: opentelemetry
+    grpc:
+      address: "0.0.0.0:4317"
+    http:
+      address: "0.0.0.0:4318"
+    acknowledgements:
+      enabled: true
+
+  # HTTP JSON receiver (fallback for structured JSON payloads)
+  http_json:
+    type: http_server
+    address: "0.0.0.0:8687"
+    encoding: json
+    acknowledgements:
+      enabled: true
+
+  # ── INTEGRATION ADDITION ──────────────────────────────────
+  # TCP socket source: receives newline-delimited JSON from the
+  # edge agent's "socket" sink on port 9000.
+  edge_tcp:
+    type: socket
+    address: "0.0.0.0:9000"
+    mode: tcp
+    decoding:
+      codec: json
+
+  # Internal metrics for self-monitoring
+  internal_metrics:
+    type: internal_metrics
+
+# ─── Transforms ─────────────────────────────────────────────
+transforms:
+  # 1. Context Validation
+  context_validation:
+    type: remap
+    inputs:
+      - "otlp_grpc.logs"
+      - http_json
+      - edge_tcp              # ← INTEGRATION: accept edge agent events
+    file: /etc/vector/vrl/context_validation.vrl
+
+  # 2. ML Feature Translation
+  feature_translation:
+    type: remap
+    inputs:
+      - context_validation
+    file: /etc/vector/vrl/feature_translation.vrl
+
+  # 3. Tail-Based Sampling
+  tail_sampling:
+    type: remap
+    inputs:
+      - feature_translation
+    file: /etc/vector/vrl/tail_sampling.vrl
+
+  # 4. Intelligent Router
+  route_telemetry:
+    type: route
+    inputs:
+      - tail_sampling
+    route:
+      hot: '.is_anomalous == true || .is_metric == true || .is_security_flag == true'
+      dlq: '.is_invalid == true'
+
+# ─── Sinks ──────────────────────────────────────────────────
+sinks:
+  redpanda_hot:
+    type: kafka
+    inputs:
+      - "route_telemetry.hot"
+    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
+    topic: "telemetry-hot"
+    key_field: ".trace_id"
+    encoding:
+      codec: json
+    compression: snappy
+    batch:
+      max_bytes: 1048576
+      timeout_secs: 0.5
+    acknowledgements:
+      enabled: true
+    buffer:
+      type: memory
+      max_events: 50000
+
+  redpanda_cold:
+    type: kafka
+    inputs:
+      - "route_telemetry._unmatched"
+    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
+    topic: "telemetry-cold"
+    key_field: ".trace_id"
+    encoding:
+      codec: json
+    compression: zstd
+    batch:
+      max_bytes: 5242880
+      timeout_secs: 5
+    acknowledgements:
+      enabled: true
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block
+
+  redpanda_dlq:
+    type: kafka
+    inputs:
+      - "route_telemetry.dlq"
+    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
+    topic: "telemetry-dlq"
+    encoding:
+      codec: json
+    batch:
+      max_bytes: 1048576
+      timeout_secs: 10
+    acknowledgements:
+      enabled: true
+
+  prometheus_exporter:
+    type: prometheus_exporter
+    inputs:
+      - internal_metrics
+    address: "0.0.0.0:9598"

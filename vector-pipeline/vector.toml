@@ -1,0 +1,1140 @@
+# =============================================================================
+# Vector Edge Agent - Main Configuration (Merged & VRL Fixed)
+# Sprint 1: Data Acquiring Layer
+# =============================================================================
+
+
+# MERGED V2 into V1: Uncommented dynamic configuration loading from V2(GOPI's).
+# REASON: Allows dynamic config dropping in configs.d/ as intended.
+# Commented out because docker-compose.yml handles dynamic configs via CLI flags.
+# [config]
+# include = ["/etc/vector/configs.d/*.toml"]
+# =============================================================================
+
+[api]
+enabled = true
+address = "0.0.0.0:8686"
+
+# =============================================================================
+# SOURCES
+# =============================================================================
+
+[sources.otlp_grpc]
+type = "opentelemetry"
+
+[sources.otlp_grpc.grpc]
+address = "0.0.0.0:4317"
+
+[sources.otlp_grpc.http]
+address = "0.0.0.0:4318"
+
+# ---------------------------------------------------------------------------
+# Legacy File Source (PostgreSQL, MySQL, Web Servers, typical text logs)
+# ---------------------------------------------------------------------------
+[sources.legacy_file]
+type = "file"
+include = [
+  "/var/log/postgresql/*.log",  # PostgreSQL logs
+  "/var/log/mysql/*.log",       # MySQL logs
+  "/var/log/nginx/*.log",       # Nginx web server logs
+  "/var/log/apache2/*.log",     # Apache web server logs
+  "/var/log/syslog",            # Standard Linux syslog file
+  "/var/log/messages",          # Standard RHEL/CentOS messages
+  "/var/log/legacy-apps/*.log"  # Custom enterprise legacy apps
+]
+read_from = "end"
+# Vector automatically puts file line contents into the `.message` field
+
+# ---------------------------------------------------------------------------
+# Legacy Syslog Receiver (Network Syslog from appliances/routers/servers)
+# ---------------------------------------------------------------------------
+[sources.legacy_syslog]
+type = "syslog"
+address = "0.0.0.0:5140"
+mode = "tcp"
+
+# ---------------------------------------------------------------------------
+# Legacy Raw TCP Socket (Services that dump raw unformatted strings via TCP)
+# ---------------------------------------------------------------------------
+[sources.legacy_tcp_socket]
+type = "socket"
+address = "0.0.0.0:9001"
+mode = "tcp"
+decoding.codec = "bytes"
+
+# ---------------------------------------------------------------------------
+# Legacy Journald (Systemd services running locally)
+# ---------------------------------------------------------------------------
+# [sources.legacy_journald]
+# type = "journald"
+
+
+# =============================================================================
+# TRANSFORMS
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# T0-OTel: Categorization & Filtering for Modern OTel Sources
+# ---------------------------------------------------------------------------
+[transforms.t0_filter_otel]
+type = "remap"
+inputs = ["otlp_grpc.logs"] 
+drop_on_abort = true
+reroute_dropped = true
+source = '''
+# Drop events with missing, null, or empty bodies
+if !exists(.body) || is_null(.body) || to_string!(.body) == "" {
+  abort
+}
+
+# Drop events with missing timestamp
+if !exists(.timestamp) {
+  abort
+}
+
+# Drop DEBUG-level events (Using infallible '!' operator)
+severity = upcase(to_string!(.severity_text))
+if severity == "DEBUG" {
+  abort
+}
+
+.source_type = "otel"
+.category    = "otel-application"
+
+if exists(.trace_id) && to_string!(.trace_id) != "" {
+  .signal_type = "trace"
+} else {
+  .signal_type = "log"
+}
+'''
+
+# ---------------------------------------------------------------------------
+# T0-Legacy: Categorization & Filtering for Legacy HTTP-Polled Sources
+# ---------------------------------------------------------------------------
+[transforms.t0_filter_legacy]
+type = "remap"
+inputs = [
+  "legacy_http", 
+  "legacy_file", 
+  "legacy_syslog", 
+  "legacy_tcp_socket"
+]
+drop_on_abort = true
+reroute_dropped = true
+source = '''
+# 1. Broaden the body check using to_string() so the ?? operator works
+body_content = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? ""
+if body_content == "" {
+    # If there's no body, we check if there are at least other fields (like status_code or error).
+    # If the payload is entirely empty, abort. Otherwise, let it pass to t1 for sentinel injection.
+    if length(.) == 0 {
+       abort
+    }
+}
+
+# 2. Only drop DEBUG if a level is explicitly provided.
+if exists(.level) {
+  if upcase(to_string!(.level)) == "DEBUG" {
+    abort
+  }
+}
+
+# 3. Apply standard categorization
+.source_type  = "legacy"
+.category     = "legacy-application"
+.signal_type  = "log"
+
+# 4. Safely map service only if it exists (t1 will handle the sentinel fallback)
+if exists(.service) {
+  .service_name = to_string!(.service)
+}
+'''
+
+# ---------------------------------------------------------------------------
+# T1: Normalization 
+# ---------------------------------------------------------------------------
+[transforms.t1_normalize]
+type = "remap"
+inputs = ["t0_filter_otel", "t0_filter_legacy"]
+source = '''
+# ---------------------------------------------------------------------------
+# Tier 1: Identity & Correlation
+# ---------------------------------------------------------------------------
+# Timestamp resolution
+ts = now()
+if exists(.timestamp) && !is_null(.timestamp) {
+    # Extract as string first to ensure safe parsing
+    raw_ts = to_string!(.timestamp)
+    parsed_ts = parse_timestamp(raw_ts, "%+") ?? # Standard ISO 8601 / RFC 3339
+         parse_timestamp(raw_ts, "%d/%b/%Y:%H:%M:%S %z") ?? 
+         parse_timestamp(raw_ts, "%b %d %H:%M:%S") ??
+         parse_timestamp(raw_ts, "%Y-%m-%d %H:%M:%S") ?? null
+    if !is_null(parsed_ts) {
+        ts = parsed_ts
+    }
+}
+.timestamp = to_string(to_unix_timestamp!(ts, unit: "nanoseconds"))
+
+# Trace & Span IDs
+if !exists(.trace_id) || is_null(.trace_id) || to_string!(.trace_id) == "" {
+    .trace_id = "none"
+} else {
+    .trace_id = to_string!(.trace_id)
+}
+
+if !exists(.span_id) || is_null(.span_id) || to_string!(.span_id) == "" {
+    .span_id = "none"
+} else {
+    .span_id = to_string!(.span_id)
+}
+
+if !exists(.parent_span_id) || is_null(.parent_span_id) || to_string!(.parent_span_id) == "" {
+    .parent_span_id = "none"
+} else {
+    .parent_span_id = to_string!(.parent_span_id)
+}
+
+# Service details
+if !exists(.service_name) || is_null(.service_name) {
+    if exists(.resource.service_name) && !is_null(.resource.service_name) {
+        .service_name = to_string!(.resource.service_name)
+    } else if exists(.service) && !is_null(.service) {
+        .service_name = to_string!(.service)
+    } else {
+        .service_name = "unknown"
+    }
+} else {
+    .service_name = to_string!(.service_name)
+}
+
+if !exists(.service_version) || is_null(.service_version) {
+    .service_version = "unknown"
+} else {
+    .service_version = to_string!(.service_version)
+}
+
+# Tenant ID: enables multi-tenant isolation, routing, and compliance
+if !exists(.tenant_id) || is_null(.tenant_id) {
+    .tenant_id = "default"
+} else {
+    .tenant_id = to_string!(.tenant_id)
+}
+
+# ---------------------------------------------------------------------------
+# Tier 2: Classification
+# ---------------------------------------------------------------------------
+# Severity resolution
+if !exists(.severity_text) || is_null(.severity_text) {
+    if exists(.level) && !is_null(.level) {
+        .severity_text = upcase(to_string!(.level))
+    } else {
+        .severity_text = "INFO"
+    }
+} else {
+    .severity_text = upcase(to_string!(.severity_text))
+}
+
+if !exists(.severity_number) || is_null(.severity_number) {
+    if .severity_text == "TRACE" {
+        .severity_number = 1
+    } else if .severity_text == "DEBUG" {
+        .severity_number = 5
+    } else if .severity_text == "INFO" {
+        .severity_number = 9
+    } else if .severity_text == "WARN" || .severity_text == "WARNING" {
+        .severity_number = 13
+    } else if .severity_text == "ERROR" {
+        .severity_number = 17
+    } else if .severity_text == "FATAL" {
+        .severity_number = 21
+    } else {
+        .severity_number = 9
+    }
+} else {
+    .severity_number = to_int!(.severity_number)
+}
+
+if !exists(.status_code) || is_null(.status_code) {
+    .status_code = 0
+} else {
+    # If it's a string, try to extract the first consecutive digits
+    str_val = to_string(.status_code) ?? ""
+    if match(str_val, r'^\d+') {
+        matched = parse_regex!(str_val, r'^(?P<code>\d+)')
+        .status_code = to_int!(matched.code)
+    } else {
+        .status_code = to_int(.status_code) ?? 0
+    }
+}
+
+# Category, source_type, signal_type are handled in t0_filter
+
+# ---------------------------------------------------------------------------
+# Tier 3: Content
+# ---------------------------------------------------------------------------
+# Body resolution
+if !exists(.body) || is_null(.body) {
+    # Check various legacy formats
+    if exists(.message) && !is_null(.message) {
+        .body = to_string!(.message)
+    } else if exists(.msg) && !is_null(.msg) {
+        .body = to_string!(.msg)
+    } else if exists(.log) && !is_null(.log) {
+        .body = to_string!(.log)
+    } else if exists(.text) && !is_null(.text) {
+        .body = to_string!(.text)
+    } else {
+        .body = "unknown" # Conforms to string sentinel rule
+    }
+} else {
+    .body = to_string!(.body)
+}
+
+if !exists(.error_class) || is_null(.error_class) {
+    .error_class = ""
+} else {
+    .error_class = to_string!(.error_class)
+}
+
+# ---------------------------------------------------------------------------
+# Tier 4: Operational Context
+# ---------------------------------------------------------------------------
+if !exists(.host_name) || is_null(.host_name) {
+    .host_name = "unknown"
+} else {
+    .host_name = to_string!(.host_name)
+}
+
+if !exists(.environment) || is_null(.environment) {
+    .environment = "unknown"
+} else {
+    .environment = to_string!(.environment)
+}
+
+if !exists(.deployment_id) || is_null(.deployment_id) {
+    .deployment_id = "unknown"
+} else {
+    .deployment_id = to_string!(.deployment_id)
+}
+
+if !exists(.duration_ms) || is_null(.duration_ms) {
+    .duration_ms = -1.0
+} else {
+    .duration_ms = to_float(.duration_ms) ?? -1.0
+}
+
+# ---------------------------------------------------------------------------
+# Tier 5: Pipeline Metadata
+# ---------------------------------------------------------------------------
+.pipeline_ts = to_string(to_unix_timestamp!(now(), unit: "nanoseconds"))
+.schema_version = "1.0"
+.pii_masked = false
+
+# Cleanup
+del(.resource)
+del(.service)
+del(.level)
+del(.message)
+del(.msg)
+del(.log)
+del(.text)
+'''
+
+# ---------------------------------------------------------------------------
+# T2: PII Masking
+# Compliant with: DPDPA 2023 (India), RBI Guidelines, PCI DSS
+# Performance target: <2ms per 1000 lines
+# Strategy: contains() pre-checks gate expensive regex to avoid unnecessary evaluation
+# ---------------------------------------------------------------------------
+[transforms.t2_masking]
+type = "remap"
+inputs = ["t1_normalize"]
+source = '''
+body_str = to_string!(.body)
+
+# ==========================================================================
+# SECTION 1: IDENTITY NUMBERS
+# ==========================================================================
+
+# Aadhaar: 12-digit number starting with 2-9
+# Gate: check for digit cluster before running regex
+if match(body_str, r'\d{4}') {
+  body_str = replace(body_str, r'\b[2-9]\d{11}\b', "[REDACTED_AADHAAR]")
+}
+
+# PAN Card: Format ABCDE1234F (5 letters, 4 digits, 1 letter)
+if match(body_str, r'[A-Z]{5}') {
+  body_str = replace(body_str, r'\b[A-Z]{5}[0-9]{4}[A-Z]\b', "[REDACTED_PAN]")
+}
+
+# Passport: Indian format A1234567 (1 letter + 7 digits)
+if match(body_str, r'[A-Z]\d{7}') {
+  body_str = replace(body_str, r'\b[A-Z]\d{7}\b', "[REDACTED_PASSPORT]")
+}
+
+# Voter ID: Format ABC1234567 (3 letters + 7 digits)
+if match(body_str, r'[A-Z]{3}\d{7}') {
+  body_str = replace(body_str, r'\b[A-Z]{3}[0-9]{7}\b', "[REDACTED_VOTER_ID]")
+}
+
+# ==========================================================================
+# SECTION 2: CONTACT DETAILS 
+# ==========================================================================
+
+# Email addresses + UPI IDs - both use @ as gate, merged to avoid double check
+if contains(body_str, "@") {
+  body_str = replace(body_str, r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', "[REDACTED_EMAIL]")
+  body_str = replace(body_str, r'[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}', "[REDACTED_UPI]")
+}
+
+# Indian phone numbers: +91 format and 10-digit mobile (starts 6-9)
+if match(body_str, r'\d{10}') {
+  body_str = replace(body_str, r'(\+91[\s\-]?)?[6-9]\d{9}\b', "[REDACTED_PHONE]")
+}
+
+# Physical addresses: common Indian address patterns (Flat/House/Door No.)
+if match(body_str, r'(?i)(flat|house|door|plot|no\.|#)\s*\d') {
+  body_str = replace(body_str, r'(?i)(flat|house|door|plot|no\.|#)\s*[\w\-/]+[,\s]+[\w\s]+', "[REDACTED_ADDRESS]")
+}
+
+# ==========================================================================
+# SECTION 3: FINANCIAL DATA (RBI Guidelines)
+# ==========================================================================
+
+# Fast gate for ANY financial data
+if match(body_str, r'(?i)(card|cvv|cvc|account|acc|bank|otp|pin|/)') || match(body_str, r'\d{4}') {
+    # Credit/Debit card numbers: 13-16 digits with optional spaces/dashes
+    if match(body_str, r'\d{13}') {
+      body_str = replace(body_str, r'\b(?:\d[ \-]*?){13,16}\b', "[REDACTED_CC]")
+    }
+
+    # CVV: 3-4 digit number near cvv/cvc keyword
+    if match(body_str, r'(?i)(cvv|cvc)') {
+      body_str = replace(body_str, r'(?i)(cvv|cvc)\s*[=:]\s*\d{3,4}', "[REDACTED_CVV]")
+    }
+
+    # Card expiry date: MM/YY or MM/YYYY format
+    if contains(body_str, "/") {
+      body_str = replace(body_str, r'\b(0[1-9]|1[0-2])\/([0-9]{2}|[0-9]{4})\b', "[REDACTED_EXPIRY]")
+    }
+
+    # Bank account numbers: 9-18 digit sequences (Indian bank accounts)
+    if match(body_str, r'(?i)(account|acc|bank)') {
+      body_str = replace(body_str, r'(?i)(account|acc)\s*(no\.?|number|#)?\s*[=:]?\s*(\d{9,18})', "[REDACTED_ACCOUNT_NO]")
+    }
+
+    # PINs + OTPs - both short digit codes near keyword, merged gate
+    if match(body_str, r'(?i)\b(otp|pin)\b') {
+      body_str = replace(body_str, r'(?i)(otp|one.?time.?pass(word)?)\s*[=:]\s*\d{4,6}', "[REDACTED_OTP]")
+      body_str = replace(body_str, r'(?i)(pin|atm.?pin)\s*[=:]\s*\d{4,6}', "[REDACTED_PIN]")
+    }
+}
+
+# ==========================================================================
+# SECTION 4: AUTHENTICATION & TOKENS
+# ==========================================================================
+
+# Passwords in exception traces / log lines
+if match(body_str, r'(?i)password') {
+  body_str = replace(body_str, r'(?i)(password|passwd|pwd)\s*[=:]\s*\S+', "[REDACTED_PASSWORD]")
+}
+
+# JWT + Bearer tokens - merged gate since Bearer headers always contain eyJ or Bearer keyword
+if contains(body_str, "eyJ") || match(body_str, r'(?i)bearer') {
+  body_str = replace(body_str, r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+', "[REDACTED_JWT]")
+  body_str = replace(body_str, r'(?i)bearer\s+[A-Za-z0-9\-_\.]+', "[REDACTED_BEARER]")
+}
+
+# API keys / secret tokens (long alphanumeric strings near key/secret/token keyword)
+if match(body_str, r'(?i)(api.?key|secret|token)') {
+  body_str = replace(body_str, r'(?i)(api.?key|secret|token)\s*[=:]\s*[A-Za-z0-9\-_]{16,}', "[REDACTED_API_KEY]")
+}
+
+# OAuth authorization codes
+if match(body_str, r'(?i)(code|auth.?code)') {
+  body_str = replace(body_str, r'(?i)(code|auth.?code)\s*[=:]\s*[A-Za-z0-9\-_\.]{8,}', "[REDACTED_AUTH_CODE]")
+}
+
+# FCM/APNS device push tokens (long 64+ char alphanumeric)
+if match(body_str, r'(?i)(fcm|apns|device.?token|push.?token)') {
+  body_str = replace(body_str, r'(?i)(fcm|apns|device.?token|push.?token)\s*[=:]\s*[A-Za-z0-9\-_:]{64,}', "[REDACTED_PUSH_TOKEN]")
+}
+
+# Sensitive URL query parameters
+if contains(body_str, "?") {
+  body_str = replace(
+  body_str,
+  r'([?&](token|api_key|password|secret|auth|key|otp|pin)\s*=\s*)[^\s&"]+',
+  "[REDACTED_PARAM]"
+)
+}
+
+# ==========================================================================
+# SECTION 5: STRUCTURED FIELD MASKING
+# Mask known PII fields explicitly, not just body scanning
+# ==========================================================================
+
+if exists(.user_email) { .user_email = "[REDACTED_EMAIL]" }
+if exists(.email)      { .email      = "[REDACTED_EMAIL]" }
+if exists(.phone)      { .phone      = "[REDACTED_PHONE]" }
+if exists(.mobile)     { .mobile     = "[REDACTED_PHONE]" }
+if exists(.aadhaar)    { .aadhaar    = "[REDACTED_AADHAAR]" }
+if exists(.pan)        { .pan        = "[REDACTED_PAN]" }
+if exists(.password)   { .password   = "[REDACTED_PASSWORD]" }
+if exists(.token)      { .token      = "[REDACTED_API_KEY]" }
+if exists(.upi_id)     { .upi_id     = "[REDACTED_UPI]" }
+if exists(.card_no)    { .card_no    = "[REDACTED_CC]" }
+if exists(.cvv)        { .cvv        = "[REDACTED_CVV]" }
+if exists(.otp)        { .otp        = "[REDACTED_OTP]" }
+
+# ==========================================================================
+# SECTION 6: HIGH-CARDINALITY FIELD CONTROL
+# ==========================================================================
+
+# IP address masking (partial)
+if match(body_str, r'\b\d{1,3}(\.\d{1,3}){3}\b') {
+  body_str = replace(
+    body_str,
+    r'\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b',
+    "\\1{1}.XXX.XXX"
+  )
+}
+
+# MAC address masking
+if match(body_str, r'(?i)\b[0-9A-F]{2}(:[0-9A-F]{2}){5}\b') {
+  body_str = replace(body_str, r'(?i)\b[0-9A-F]{2}(:[0-9A-F]{2}){5}\b', "[REDACTED_MAC]")
+}
+
+# Device ID / UUID masking
+if match(body_str, r'(?i)(device_id|device|uuid)') {
+  body_str = replace(
+    body_str,
+    r'(?i)(device_id|device|uuid)\s*[=:]\s*[A-Za-z0-9\-_]{6,}',
+    "[REDACTED_DEVICE_ID]"
+  )
+}
+
+# Authorization header masking (improved)
+if match(body_str, r'(?i)authorization') {
+  body_str = replace(
+    body_str,
+    r'(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9\-_\.]+',
+    "[REDACTED_AUTH_HEADER]"
+  )
+}
+
+# Session ID masking (better than deleting)
+if exists(.session_id) {
+  .session_id = "[REDACTED_SESSION]"
+}
+
+.pii_masked=true
+.body = body_str
+'''
+
+# =============================================================================
+# SINKS
+# =============================================================================
+
+# Primary Upstream Sink: Bare-metal TCP Socket for ultra-low latency
+[sinks.upstream]
+type = "socket"
+inputs = ["t2_masking"]
+address = "dummy-lb:9000"
+mode = "tcp"
+encoding.codec = "json"
+
+#[sinks.upstream.tls]
+#ca_file = "/certs/ca.crt"
+#crt_file = "/certs/client.crt"
+#key_file = "/certs/client.key"
+#verify_certificate = true
+# changing below line from 'true' to 'false' since our cert is self-signed
+#verify_hostname = false
+
+
+# Buffering: Memory + Disk Spillover
+[sinks.upstream.buffer]
+type = "disk"
+max_size = 300000000 
+# anything >=256 MB works(since the 256MB gives errors, so 286MB has been used here)
+when_full = "block"
+
+# The batch section is critical. Without batching, events trickle through too slowly to fill buffers
+[sinks.upstream.batch]
+max_events = 100
+timeout_secs = 0.01
+
+# Debug Console Sink (for development/testing)
+[sinks.console_debug]
+type = "console"
+inputs = ["t2_masking"]
+encoding.codec = "json"
+
+# for stressing the vector agent to activate Buffering quicker during outages
+[sinks.upstream.request]
+concurrency = "adaptive"
+timeout_secs = 3
+
+# Commenting out devnull because the remap transforms don't emit a .dropped port
+#[sinks.devnull]
+#type = "blackhole"
+#inputs = ["t0_filter_otel.dropped", "t0_filter_legacy.dropped"]
+#print_interval_secs = 10
+
+# =============================================================================
+# UNIT TESTS
+# =============================================================================
+
+[[tests]]
+name = "otel_categorize_trace"
+  [[tests.inputs]]
+  insert_at = "t0_filter_otel"
+  type = "log"
+  [tests.inputs.log_fields]
+    severity_text = "ERROR"
+    body = "connection timeout"
+    timestamp = "2026-03-01T12:00:00Z"
+    trace_id = "abc123"
+    span_id = "def456"
+  [[tests.outputs]]
+  extract_from = "t0_filter_otel"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.source_type, "otel")
+    assert_eq!(.category, "otel-application")
+    assert_eq!(.signal_type, "trace")
+    '''
+
+[[tests]]
+name = "legacy_categorize_valid_event"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+    service = "payment-service"
+    level = "ERROR"
+    message = "Payment processing failed"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t0_filter_legacy"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.source_type, "legacy")
+    assert_eq!(.category, "legacy-application")
+    assert_eq!(.signal_type, "log")
+    assert_eq!(.service_name, "payment-service")
+    '''
+
+# =============================================================================
+# T2 MASKING UNIT TESTS
+# =============================================================================
+
+# --- Identity Numbers ---
+
+[[tests]]
+name = "mask_aadhaar_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "User aadhaar is 234567890123"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "234567890123"))'
+
+[[tests]]
+name = "mask_pan_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "PAN card: ABCDE1234F submitted"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "ABCDE1234F"))'
+
+[[tests]]
+name = "mask_passport_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Passport number A1234567 verified"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "A1234567"))'
+
+# --- Contact Details ---
+
+[[tests]]
+name = "mask_email_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Contact me at test@example.com"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert_eq!(.body, "Contact me at [REDACTED_EMAIL]")'
+
+[[tests]]
+name = "mask_phone_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "User phone: 9876543210 registered"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "9876543210"))'
+
+# --- Financial Data ---
+
+[[tests]]
+name = "mask_credit_card_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Card: 4111111111111111 charged"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "4111111111111111"))'
+
+[[tests]]
+name = "mask_upi_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Payment sent to user@okicici"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "user@okicici"))'
+
+[[tests]]
+name = "mask_otp_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "OTP=482910 sent to user"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "482910"))'
+
+# --- Authentication & Tokens ---
+
+[[tests]]
+name = "mask_password_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Login failed password=mysecret123"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "mysecret123"))'
+
+[[tests]]
+name = "mask_jwt_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "eyJhbGciOiJIUzI1NiJ9"))'
+
+[[tests]]
+name = "mask_sensitive_url_param"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "GET /api/user?token=abc123secret&page=1"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "abc123secret"))'
+
+# --- No PII passthrough (sanity check) ---
+
+[[tests]]
+name = "no_pii_passthrough"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Normal system boot sequence completed successfully"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert_eq!(.body, "Normal system boot sequence completed successfully")'
+
+[[tests]]
+name = "mask_ip_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Login from IP 192.168.1.45"
+    timestamp = "2026-03-01T12:00:00Z"
+
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "192.168.1.45"))'
+
+
+[[tests]]
+name = "mask_device_id_in_body"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "device_id=abc123xyz789 connected"
+    timestamp = "2026-03-01T12:00:00Z"
+
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "abc123xyz789"))'
+
+
+[[tests]]
+name = "mask_auth_header"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Authorization: Bearer abc.def.ghi"
+    timestamp = "2026-03-01T12:00:00Z"
+
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = 'assert!(!contains!(.body, "abc.def.ghi"))'
+
+# --- Structured field masking ---
+
+[[tests]]
+name = "mask_structured_fields"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "user login event"
+    timestamp = "2026-03-01T12:00:00Z"
+    user_email = "student@college.edu"
+    phone = "9876543210"
+    otp = "123456"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.user_email, "[REDACTED_EMAIL]")
+    assert_eq!(.phone, "[REDACTED_PHONE]")
+    assert_eq!(.otp, "[REDACTED_OTP]")
+    '''
+
+# =============================================================================
+# MODULE 2: t0_filter_otel
+# =============================================================================
+
+[[tests]]
+name = "otel_severity_integer_unwrap"
+  [[tests.inputs]]
+  insert_at = "t0_filter_otel"
+  type = "log"
+  [tests.inputs.log_fields]
+    severity_text = 404
+    body = "Test integer payload"
+    timestamp = "2026-03-01T12:00:00Z"
+  [[tests.outputs]]
+  extract_from = "t0_filter_otel"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.source_type, "otel")
+    '''
+
+[[tests]]
+name = "otel_trace_fallback_empty_string"
+  [[tests.inputs]]
+  insert_at = "t0_filter_otel"
+  type = "log"
+  [tests.inputs.log_fields]
+    severity_text = "ERROR"
+    body = "Test payload"
+    timestamp = "2026-03-01T12:00:00Z"
+    trace_id = ""
+  [[tests.outputs]]
+  extract_from = "t0_filter_otel"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.signal_type, "log")
+    '''
+
+# =============================================================================
+# MODULE 3: t0_filter_legacy 
+# =============================================================================
+
+[[tests]]
+name = "legacy_alternative_body_keys"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+    text = "database failure"
+  [[tests.outputs]]
+  extract_from = "t0_filter_legacy"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.source_type, "legacy")
+    '''
+
+[[tests]]
+name = "legacy_missing_level_fallthrough"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+    message = "payment processed"
+  [[tests.outputs]]
+  extract_from = "t0_filter_legacy"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.source_type, "legacy")
+    '''
+
+[[tests]]
+name = "legacy_empty_object_drop"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+  # Empty mapping implies no fields, `length(.) == 0`
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  conditions = [] # Zero output means it passed through the abort successfully
+
+# =============================================================================
+# MODULE 4: t1_normalize Edge Cases
+# =============================================================================
+
+[[tests]]
+name = "norm_timestamp_apache_syslog"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    timestamp = "02/Jan/2006:15:04:05 -0700"
+    message = "test apache parsing"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert!(to_int!(.timestamp) > 0)
+    '''
+
+[[tests]]
+name = "norm_numeric_sentinel_injection"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    message = "test numeric injection"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.duration_ms, -1.0)
+    assert_eq!(.status_code, 0)
+    '''
+
+[[tests]]
+name = "norm_dirty_status_code_extraction"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    status_code = "404 Not Found"
+    message = "page missing"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.status_code, 404)
+    '''
+
+[[tests]]
+name = "norm_severity_integer_mapping"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    severity_text = "FATAL"
+    message = "system crash"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.severity_number, 21)
+    '''
+
+[[tests]]
+name = "norm_tenant_id_default"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    message = "no tenant provided"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.tenant_id, "default")
+    '''
+
+[[tests]]
+name = "norm_tenant_id_passthrough"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    tenant_id = "acme-corp"
+    message = "tenant provided"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.tenant_id, "acme-corp")
+    '''
+
+[[tests]]
+name = "norm_complete_key_cleanup"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    resource.service_name = "test"
+    service = "test"
+    level = "INFO"
+    message = "test"
+    msg = "test"
+    log = "test"
+    text = "test"
+  [[tests.outputs]]
+  extract_from = "t1_normalize"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert!(!exists(.resource))
+    assert!(!exists(.service))
+    assert!(!exists(.level))
+    assert!(!exists(.message))
+    assert!(!exists(.msg))
+    assert!(!exists(.log))
+    assert!(!exists(.text))
+    '''
+
+# =============================================================================
+# MODULE 5: t2_masking Edge Cases
+# =============================================================================
+
+[[tests]]
+name = "mask_multiple_pii_types_in_one_line"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "User test@email.com with phone 9876543210 paid"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.body, "User [REDACTED_EMAIL] with phone [REDACTED_PHONE] paid")
+    '''
+
+[[tests]]
+name = "mask_case_insensitivity_check"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "pAsSwOrD=supersecret123"
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.body, "[REDACTED_PASSWORD]")
+    '''
+
+[[tests]]
+name = "mask_false_positive_avoidance"
+  [[tests.inputs]]
+  insert_at = "t1_normalize"
+  type = "log"
+  [tests.inputs.log_fields]
+    body = "Order ID 123456789"  # 9-digit should not trigger Indian 10-digit phone number redaction
+  [[tests.outputs]]
+  extract_from = "t2_masking"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.body, "Order ID 123456789")
+    '''

@@ -22,7 +22,7 @@ static_resources:
                 # Limit request headers to 64 KiB to prevent header-flood attacks
                 max_request_headers_kb: 64
                 # Stream idle timeout — close streams that stall
-                stream_idle_timeout: 300s
+                stream_idle_timeout: 60s
                 access_log:
                   - name: envoy.access_loggers.stdout
                     typed_config:

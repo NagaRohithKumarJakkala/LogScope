@@ -17,6 +17,9 @@ public class AlertEvent implements Serializable {
     @JsonProperty("service_name")
     private String serviceName;
 
+    @JsonProperty("tenant_id")
+    private String tenantId;
+
     @JsonProperty("alert_type")
     private String alertType;
 
@@ -45,8 +48,14 @@ public class AlertEvent implements Serializable {
 
     public AlertEvent(String serviceName, String alertType, String message,
                       long windowStart, long windowEnd, double errorRate, long eventCount) {
+        this(serviceName, "default", alertType, message, windowStart, windowEnd, errorRate, eventCount);
+    }
+
+    public AlertEvent(String serviceName, String tenantId, String alertType, String message,
+                      long windowStart, long windowEnd, double errorRate, long eventCount) {
         this.alertId = java.util.UUID.randomUUID().toString();
         this.serviceName = serviceName;
+        this.tenantId = tenantId;
         this.alertType = alertType;
         this.severity = errorRate > 0.5 ? "CRITICAL" : "WARNING";
         this.message = message;
@@ -60,6 +69,7 @@ public class AlertEvent implements Serializable {
     // Getters
     public String getAlertId() { return alertId; }
     public String getServiceName() { return serviceName; }
+    public String getTenantId() { return tenantId; }
     public String getAlertType() { return alertType; }
     public String getSeverity() { return severity; }
     public String getMessage() { return message; }

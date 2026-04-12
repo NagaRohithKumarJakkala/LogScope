@@ -57,7 +57,7 @@ public class HotPathJob {
         String mlFeaturesTopic = params.get("ml-features-topic", "telemetry-ml-features");
         String alertsTopic = params.get("alerts-topic", "alerts-critical");
         String clickhouseUrl = params.get("clickhouse-url", "jdbc:clickhouse://clickhouse:8123/telemetry");
-        int parallelism = params.getInt("parallelism", 2);
+        int parallelism = params.getInt("parallelism", 4);
 
         env.setParallelism(parallelism);
         env.getConfig().setGlobalJobParameters(params);
@@ -85,9 +85,10 @@ public class HotPathJob {
         // ════════════════════════════════════════════════════
         // PATH 1: Alert Stream (1-minute tumbling windows)
         // Fast path — produces AlertEvent directly
+        // Key by (tenant_id, service_name) for tenant isolation
         // ════════════════════════════════════════════════════
         DataStream<AlertEvent> alerts = hotStream
-                .keyBy(TelemetryEvent::getServiceName)
+                .keyBy(e -> e.getTenantId() + ":" + e.getServiceName())
                 .window(TumblingEventTimeWindows.of(Time.minutes(1)))
                 .process(new ErrorRateAggregator())
                 .name("1min-alert-aggregator");
@@ -95,16 +96,17 @@ public class HotPathJob {
         // ════════════════════════════════════════════════════
         // PATH 2: ML Feature Stream (5-minute tumbling windows)
         // Produces 40-dimensional feature vectors for inference
+        // Key by (tenant_id, service_name) for tenant isolation
         // ════════════════════════════════════════════════════
         DataStream<MLFeaturePayload> mlFeatures = hotStream
-                .keyBy(TelemetryEvent::getServiceName)
+                .keyBy(e -> e.getTenantId() + ":" + e.getServiceName())
                 .window(TumblingEventTimeWindows.of(Time.minutes(5)))
                 .process(new MLFeatureAggregator())
                 .name("5min-ml-feature-aggregator");
 
         // REQ-2.7: Enrich anomalous windows with ClickHouse historical context
         DataStream<MLFeaturePayload> enriched = mlFeatures
-                .keyBy(MLFeaturePayload::getServiceName)
+                .keyBy(p -> p.getTenantId() + ":" + p.getServiceName())
                 .process(new AnomalyContextEnricher(clickhouseUrl))
                 .name("anomaly-context-enricher");
 

@@ -22,7 +22,7 @@ sources:
     http:
       address: "0.0.0.0:4318"
     acknowledgements:
-      enabled: true
+      enabled: false
 
   # HTTP JSON receiver (fallback for structured JSON payloads)
   http_json:
@@ -30,7 +30,16 @@ sources:
     address: "0.0.0.0:8687"
     encoding: json
     acknowledgements:
-      enabled: true
+      enabled: false
+
+  # TCP socket source: receives newline-delimited JSON from the
+  # edge agent's "socket" sink on port 9000.
+  edge_tcp:
+    type: socket
+    address: "0.0.0.0:9000"
+    mode: tcp
+    decoding:
+      codec: json
 
   # Internal metrics for self-monitoring
   internal_metrics:
@@ -44,6 +53,7 @@ transforms:
     inputs:
       - "otlp_grpc.logs"
       - http_json
+      - edge_tcp
     file: /etc/vector/vrl/context_validation.vrl
 
   # 2. ML Feature Translation (Extract GC pauses, exceptions, connection times)
@@ -87,7 +97,8 @@ sinks:
     compression: snappy
     batch:
       max_bytes: 1048576     # 1 MB (REQ-1.8)
-      timeout_secs: 0.5      # 500ms flush
+      max_events: 5000
+      timeout_secs: 0.3      # 300ms flush — faster drain
     acknowledgements:
       enabled: true
     buffer:
@@ -107,12 +118,13 @@ sinks:
     compression: zstd        # Higher compression for cold storage
     batch:
       max_bytes: 5242880     # 5 MB (larger batches for cold)
-      timeout_secs: 5
+      max_events: 10000
+      timeout_secs: 1         # Reduced from 5s — faster drain at scale
     acknowledgements:
       enabled: true
     buffer:
-      type: disk
-      max_size: 268435488    # ~256 MB disk buffer (minimum required)
+      type: memory
+      max_events: 100000
       when_full: block
 
   # Dead Letter Queue → Redpanda telemetry-dlq topic

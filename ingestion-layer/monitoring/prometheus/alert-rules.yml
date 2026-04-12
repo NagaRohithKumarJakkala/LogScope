@@ -1,0 +1,138 @@
+# ─────────────────────────────────────────────────────────────
+# Prometheus Alert Rules for IDOP Ingestion Layer
+# ─────────────────────────────────────────────────────────────
+groups:
+  - name: ingestion_pipeline
+    interval: 30s
+    rules:
+      # ── Vector Aggregator ──────────────────────────────────
+      - alert: VectorHighErrorRate
+        expr: >
+          sum by(component_id) (
+            rate(vector_component_errors_total[5m])
+          ) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Vector component {{ $labels.component_id }} error rate > 0.5/s"
+          description: "Component {{ $labels.component_id }} is generating errors at {{ $value | printf \"%.2f\" }}/s."
+
+      - alert: VectorEventsDropped
+        expr: >
+          sum(rate(vector_component_discarded_events_total[5m])) > 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Vector is dropping events"
+          description: "{{ $value | printf \"%.1f\" }} events/s are being discarded."
+
+      - alert: VectorSinkFailures
+        expr: >
+          sum by(component_id) (
+            rate(vector_component_errors_total{component_type="kafka"}[5m])
+          ) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kafka sink {{ $labels.component_id }} failing"
+          description: "Sink {{ $labels.component_id }} has {{ $value | printf \"%.2f\" }} errors/s — messages may be lost."
+
+      # ── Redpanda / Kafka ───────────────────────────────────
+      - alert: RedpandaConsumerLag
+        expr: >
+          sum by(redpanda_group, redpanda_topic) (
+            redpanda_kafka_max_offset{redpanda_namespace="kafka"}
+            - on(redpanda_topic, redpanda_partition) group_right(redpanda_group)
+            redpanda_kafka_consumer_group_committed_offset
+          ) > 5000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer {{ $labels.redpanda_group }} lagging on {{ $labels.redpanda_topic }}"
+          description: "Lag is {{ $value }} messages — processing may be falling behind."
+
+      - alert: RedpandaConsumerLagCritical
+        expr: >
+          sum by(redpanda_group, redpanda_topic) (
+            redpanda_kafka_max_offset{redpanda_namespace="kafka"}
+            - on(redpanda_topic, redpanda_partition) group_right(redpanda_group)
+            redpanda_kafka_consumer_group_committed_offset
+          ) > 50000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CRITICAL lag for {{ $labels.redpanda_group }} on {{ $labels.redpanda_topic }}"
+          description: "Lag is {{ $value }} messages — consumers are severely behind."
+
+      # ── ClickHouse ─────────────────────────────────────────
+      - alert: ClickHouseInsertsFailing
+        expr: >
+          rate(ClickHouseProfileEvents_FailedInsertQuery[5m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ClickHouse insert queries are failing"
+          description: "{{ $value | printf \"%.2f\" }} failed inserts/s — cold path data may be lost."
+
+      - alert: ClickHouseHighMemory
+        expr: >
+          ClickHouseMetrics_MemoryTracking / (4 * 1024 * 1024 * 1024) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ClickHouse memory usage > 85%"
+          description: "Memory tracking is at {{ $value | printf \"%.0f\" }}% of 4 GB limit."
+
+      # ── Flink ──────────────────────────────────────────────
+      - alert: FlinkNoRunningJobs
+        expr: flink_jobmanager_numRunningJobs == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No Flink jobs running"
+          description: "Hot path processing is stopped — alerts and ML features will not be generated."
+
+      - alert: FlinkCheckpointFailures
+        expr: >
+          increase(flink_jobmanager_job_lastCheckpointFailed[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Flink checkpoint failed"
+          description: "State checkpointing is failing — recovery point may be stale."
+
+      # ── Envoy ──────────────────────────────────────────────
+      - alert: EnvoyHighErrorRate
+        expr: >
+          sum(rate(envoy_http_downstream_rq_xx{envoy_response_code_class="5"}[5m]))
+          /
+          sum(rate(envoy_http_downstream_rq_xx[5m]))
+          > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Envoy 5xx error rate > 5%"
+          description: "{{ $value | printf \"%.1f\" }}% of ingestion requests are returning 5xx errors."
+
+      # ── Pipeline Health (End-to-End) ───────────────────────
+      - alert: PipelineNoIngestion
+        expr: >
+          sum(rate(vector_component_received_events_total{component_id="otlp_grpc"}[5m])) == 0
+          and
+          sum(rate(vector_component_received_events_total{component_id="http_json"}[5m])) == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No events ingested for 10 minutes"
+          description: "Both OTLP and HTTP sources show zero throughput — pipeline may be down."

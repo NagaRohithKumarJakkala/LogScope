@@ -9,6 +9,9 @@
     <kafka>
         <!-- broker is set in the Kafka Engine table definition (kafka_broker_list) -->
         <auto_offset_reset>earliest</auto_offset_reset>
+        <fetch_min_bytes>65536</fetch_min_bytes>
+        <fetch_wait_max_ms>100</fetch_wait_max_ms>
+        <session_timeout_ms>30000</session_timeout_ms>
     </kafka>
 
     <!-- MergeTree settings for optimized writes -->
@@ -16,6 +19,10 @@
         <parts_to_throw_insert>300</parts_to_throw_insert>
         <max_bytes_to_merge_at_max_space_in_pool>161061273600</max_bytes_to_merge_at_max_space_in_pool>
     </merge_tree>
+
+    <!-- Increase background merge/insert threads for higher throughput -->
+    <background_pool_size>16</background_pool_size>
+    <background_schedule_pool_size>16</background_schedule_pool_size>
 
     <!-- Query limits to protect the cluster -->
     <max_concurrent_queries>100</max_concurrent_queries>

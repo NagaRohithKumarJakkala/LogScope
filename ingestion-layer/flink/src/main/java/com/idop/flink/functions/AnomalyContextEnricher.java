@@ -31,11 +31,12 @@ public class AnomalyContextEnricher
     private final String clickhouseUrl;
     private transient Connection connection;
 
-    // Context lookup query: fetch recent logs for the service in the anomaly window
+    // Context lookup query: fetch recent logs for the service and tenant in the anomaly window
     private static final String CONTEXT_QUERY =
             "SELECT timestamp, trace_id, severity, body, ml_features " +
             "FROM telemetry.logs " +
             "WHERE service_name = ? " +
+            "  AND tenant_id = ? " +
             "  AND timestamp >= toDateTime64(?, 9, 'UTC') " +
             "  AND timestamp <= toDateTime64(?, 9, 'UTC') " +
             "ORDER BY timestamp DESC " +
@@ -66,6 +67,7 @@ public class AnomalyContextEnricher
             try {
                 List<Map<String, Object>> context = fetchContext(
                         payload.getServiceName(),
+                        payload.getTenantId(),
                         payload.getWindowStartEpochMs(),
                         payload.getWindowEndEpochMs()
                 );
@@ -82,7 +84,7 @@ public class AnomalyContextEnricher
         out.collect(payload);
     }
 
-    private List<Map<String, Object>> fetchContext(String serviceName, long windowStart, long windowEnd)
+    private List<Map<String, Object>> fetchContext(String serviceName, String tenantId, long windowStart, long windowEnd)
             throws Exception {
         List<Map<String, Object>> results = new ArrayList<>();
 
@@ -92,8 +94,9 @@ public class AnomalyContextEnricher
 
         try (PreparedStatement stmt = connection.prepareStatement(CONTEXT_QUERY)) {
             stmt.setString(1, serviceName);
-            stmt.setDouble(2, startSec);
-            stmt.setDouble(3, endSec);
+            stmt.setString(2, tenantId);
+            stmt.setDouble(3, startSec);
+            stmt.setDouble(4, endSec);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {

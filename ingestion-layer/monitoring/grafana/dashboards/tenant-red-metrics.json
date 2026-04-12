@@ -1,0 +1,207 @@
+{
+  "id": null,
+  "uid": "tenant-red-metrics",
+  "title": "Tenant RED Metrics",
+  "tags": ["idop", "red", "tenant"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "annotations": { "list": [] },
+  "templating": {
+    "list": [
+      {
+        "name": "tenant_id",
+        "label": "Tenant",
+        "type": "query",
+        "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+        "query": "SELECT DISTINCT tenant_id FROM telemetry.red_metrics_1m ORDER BY tenant_id",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "service_name",
+        "label": "Service",
+        "type": "query",
+        "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+        "query": "SELECT DISTINCT service_name FROM telemetry.red_metrics_1m WHERE ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) ORDER BY service_name",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Request Rate (req/min)",
+      "type": "timeseries",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT window_start AS time, service_name, sum(total_requests) AS total_requests FROM telemetry.red_metrics_1m WHERE window_start >= $__fromTime AND window_start <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) GROUP BY time, service_name ORDER BY time",
+          "format": 2,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "fillOpacity": 10, "lineWidth": 2, "spanNulls": true }
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "title": "Error Rate (errors/min)",
+      "type": "timeseries",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT window_start AS time, service_name, sum(error_count) AS error_count FROM telemetry.red_metrics_1m WHERE window_start >= $__fromTime AND window_start <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) GROUP BY time, service_name ORDER BY time",
+          "format": 2,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "#e17055", "mode": "fixed" },
+          "custom": { "fillOpacity": 15, "lineWidth": 2, "spanNulls": true }
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+    },
+    {
+      "id": 3,
+      "title": "Error Ratio (%)",
+      "type": "gauge",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT if(sum(total_requests) > 0, round(sum(error_count) * 100.0 / sum(total_requests), 2), 0) AS error_ratio FROM telemetry.red_metrics_1m WHERE window_start >= $__fromTime AND window_start <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name))",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "orange", "value": 15 },
+              { "color": "red", "value": 30 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 8 }
+    },
+    {
+      "id": 4,
+      "title": "Total Requests",
+      "type": "stat",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT sum(total_requests) AS total FROM telemetry.red_metrics_1m WHERE window_start >= $__fromTime AND window_start <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name))",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "#7c6cf0", "mode": "fixed" }
+        }
+      },
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 8 }
+    },
+    {
+      "id": 5,
+      "title": "Latency Percentiles (ms)",
+      "type": "timeseries",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT window_start AS time, round(avg(avg_latency_ms), 2) AS p50, round(avg(p95_latency_ms), 2) AS p95, round(avg(p99_latency_ms), 2) AS p99 FROM telemetry.red_metrics_1m WHERE window_start >= $__fromTime AND window_start <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) GROUP BY time ORDER BY time",
+          "format": 2,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "fillOpacity": 5, "lineWidth": 2, "spanNulls": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "p99" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#d63031", "mode": "fixed" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "p95" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#fdcb6e", "mode": "fixed" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "p50" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#00b894", "mode": "fixed" } }]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+    },
+    {
+      "id": 6,
+      "title": "RED per Service",
+      "type": "table",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT service_name, sum(total_requests) AS requests, sum(error_count) AS errors, if(sum(total_requests) > 0, round(sum(error_count) * 100.0 / sum(total_requests), 2), 0) AS error_pct, round(avg(avg_latency_ms), 2) AS avg_ms, round(avg(p95_latency_ms), 2) AS p95_ms, round(avg(p99_latency_ms), 2) AS p99_ms FROM telemetry.red_metrics_1m WHERE window_start >= $__fromTime AND window_start <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) GROUP BY service_name ORDER BY requests DESC LIMIT 50",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "error_pct" },
+            "properties": [
+              { "id": "unit", "value": "percent" },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "yellow", "value": 5 },
+                    { "color": "red", "value": 20 }
+                  ]
+                }
+              },
+              { "id": "custom.displayMode", "value": "color-background" }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 }
+    }
+  ]
+}

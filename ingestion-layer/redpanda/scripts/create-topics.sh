@@ -12,7 +12,7 @@
 set -euo pipefail
 
 BROKER="${REDPANDA_BROKER:-localhost:19092}"
-REPLICATION="${REPLICATION_FACTOR:-3}"
+REPLICATION="${REPLICATION_FACTOR:-1}"
 
 echo "==> Creating Redpanda topics on ${BROKER}..."
 
@@ -33,7 +33,7 @@ rpk topic create telemetry-cold \
     --partitions "${COLD_PARTITIONS:-12}" \
     --replicas "${REPLICATION}" \
     --topic-config retention.ms=604800000 \
-    --topic-config segment.bytes=536870912 \
+    --topic-config segment.bytes=134217728 \
     --topic-config compression.type=zstd \
     --topic-config min.insync.replicas=1 \
     --topic-config redpanda.remote.write=true \

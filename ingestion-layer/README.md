@@ -171,4 +171,6 @@ make test
 
 5. **Structured Alert Side Output** — Flink emits typed `AlertEvent` objects to a dedicated `alerts-critical` topic, decoupling alert routing from ML feature generation.
 
-6. **Health Check Script** — Single-command verification of all 8 services for CI/CD integration.
+6. **Health Check Script** — Single-command verification of all services for CI/CD integration.
+
+7. **Separated Developer Portal** — The portal UI has been moved to its own top-level `portal/` directory with a standalone docker-compose that joins the ingestion network externally. This allows independent UI iteration without redeploying the pipeline.

@@ -1,0 +1,210 @@
+{
+  "id": null,
+  "uid": "tenant-logs",
+  "title": "Tenant Log Explorer",
+  "tags": ["idop", "logs", "tenant"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "annotations": { "list": [] },
+  "templating": {
+    "list": [
+      {
+        "name": "tenant_id",
+        "label": "Tenant",
+        "type": "query",
+        "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+        "query": "SELECT DISTINCT tenant_id FROM telemetry.logs ORDER BY tenant_id",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "severity",
+        "label": "Severity",
+        "type": "custom",
+        "query": "DEBUG,INFO,WARN,ERROR,CRITICAL,FATAL",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "multi": true,
+        "refresh": 0,
+        "sort": 0
+      },
+      {
+        "name": "service_name",
+        "label": "Service",
+        "type": "query",
+        "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+        "query": "SELECT DISTINCT service_name FROM telemetry.logs WHERE ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) ORDER BY service_name",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "search",
+        "label": "Search",
+        "type": "textbox",
+        "current": { "text": "", "value": "" },
+        "query": ""
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Log Volume Over Time",
+      "type": "timeseries",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT toStartOfInterval(timestamp, INTERVAL 1 minute) AS time, count() AS total, countIf(severity IN ('ERROR','CRITICAL','FATAL')) AS errors FROM telemetry.logs WHERE timestamp >= $__fromTime AND timestamp <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(severity IN (${severity:singlequote}), $severity)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) GROUP BY time ORDER BY time",
+          "format": 2,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "fillOpacity": 20,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "stacking": { "mode": "none" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "errors" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#e17055", "mode": "fixed" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "total" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#7c6cf0", "mode": "fixed" } }]
+          }
+        ]
+      },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "title": "Severity Distribution",
+      "type": "piechart",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT severity, count() AS count FROM telemetry.logs WHERE timestamp >= $__fromTime AND timestamp <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) GROUP BY severity ORDER BY count DESC",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right" },
+        "pieType": "donut",
+        "reduceOptions": { "values": true, "calcs": ["lastNotNull"] }
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 6 }
+    },
+    {
+      "id": 3,
+      "title": "Top Error Services",
+      "type": "barchart",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT service_name, count() AS errors FROM telemetry.logs WHERE timestamp >= $__fromTime AND timestamp <= $__toTime AND severity IN ('ERROR','CRITICAL','FATAL') AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) GROUP BY service_name ORDER BY errors DESC LIMIT 10",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "#e17055", "mode": "fixed" },
+          "custom": { "fillOpacity": 80, "lineWidth": 0 }
+        }
+      },
+      "options": { "orientation": "horizontal" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 6 }
+    },
+    {
+      "id": 4,
+      "title": "Logs Per Tenant",
+      "type": "barchart",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT tenant_id, count() AS logs FROM telemetry.logs WHERE timestamp >= $__fromTime AND timestamp <= $__toTime AND ($__conditionalAll(severity IN (${severity:singlequote}), $severity)) GROUP BY tenant_id ORDER BY logs DESC LIMIT 20",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "#7c6cf0", "mode": "fixed" },
+          "custom": { "fillOpacity": 80, "lineWidth": 0 }
+        }
+      },
+      "options": { "orientation": "horizontal" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 6 }
+    },
+    {
+      "id": 5,
+      "title": "Log Stream",
+      "type": "table",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "rawSql": "SELECT timestamp, tenant_id, service_name, severity, body, trace_id, host_name, category, error_class, duration_ms FROM telemetry.logs WHERE timestamp >= $__fromTime AND timestamp <= $__toTime AND ($__conditionalAll(tenant_id IN (${tenant_id:singlequote}), $tenant_id)) AND ($__conditionalAll(severity IN (${severity:singlequote}), $severity)) AND ($__conditionalAll(service_name IN (${service_name:singlequote}), $service_name)) AND (length('${search}') = 0 OR positionCaseInsensitive(body, '${search}') > 0) ORDER BY timestamp DESC LIMIT 500",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto" } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "body" },
+            "properties": [{ "id": "custom.width", "value": 500 }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "severity" },
+            "properties": [
+              { "id": "custom.width", "value": 80 },
+              { "id": "custom.displayMode", "value": "color-text" },
+              {
+                "id": "mappings",
+                "value": [
+                  { "type": "value", "options": { "FATAL":    { "color": "red",         "text": "FATAL" } } },
+                  { "type": "value", "options": { "CRITICAL": { "color": "red",         "text": "CRITICAL" } } },
+                  { "type": "value", "options": { "ERROR":    { "color": "orange",      "text": "ERROR" } } },
+                  { "type": "value", "options": { "WARN":     { "color": "yellow",      "text": "WARN" } } },
+                  { "type": "value", "options": { "INFO":     { "color": "light-blue",  "text": "INFO" } } },
+                  { "type": "value", "options": { "DEBUG":    { "color": "text",        "text": "DEBUG" } } }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "timestamp" },
+            "properties": [{ "id": "custom.width", "value": 200 }]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "timestamp", "desc": true }]
+      },
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 14 }
+    }
+  ]
+}

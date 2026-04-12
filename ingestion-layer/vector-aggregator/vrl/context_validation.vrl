@@ -57,6 +57,11 @@ if !exists(.service_name) {
     }
 }
 
+# Validate tenant_id is present and non-empty (injected by edge agent T1)
+if !exists(.tenant_id) || is_null(.tenant_id) || string!(.tenant_id) == "" {
+    .tenant_id = "default"
+}
+
 # Tag validated events with aggregator metadata
 .aggregator_received_at = now()
 .aggregator_node = get_hostname!()

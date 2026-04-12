@@ -73,9 +73,11 @@ services:
       - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
       - --rpc-addr redpanda:33145
       - --advertise-rpc-addr redpanda:33145
-      - --smp 1
-      - --memory 1G
-      - --default-log-level=info
+      - --smp 2
+      - --memory 2G
+      - --reserve-memory 0M
+      - --default-log-level=warn
+      - --unsafe-bypass-fsync=1
     ports:
       - "19092:19092"   # Kafka API (external)
       - "18082:18082"   # Pandaproxy (external)
@@ -170,7 +172,7 @@ services:
         jobmanager.rpc.address: flink-jobmanager
         state.backend: rocksdb
         state.checkpoints.dir: file:///opt/flink/checkpoints
-        execution.checkpointing.interval: ${FLINK_CHECKPOINT_INTERVAL_MS:-60000}
+        execution.checkpointing.interval: ${FLINK_CHECKPOINT_INTERVAL_MS:-30000}
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
         metrics.reporter.prom.port: 9249
     volumes:
@@ -196,7 +198,7 @@ services:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
-        taskmanager.numberOfTaskSlots: ${FLINK_PARALLELISM:-2}
+        taskmanager.numberOfTaskSlots: ${FLINK_PARALLELISM:-4}
         state.backend: rocksdb
         state.checkpoints.dir: file:///opt/flink/checkpoints
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
@@ -253,6 +255,11 @@ services:
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
       - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource
+      # ── Portal Embedding Support ──
+      - GF_SECURITY_ALLOW_EMBEDDING=true
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_USERS_DEFAULT_THEME=dark
     volumes:
       - grafana-data:/var/lib/grafana
     depends_on:

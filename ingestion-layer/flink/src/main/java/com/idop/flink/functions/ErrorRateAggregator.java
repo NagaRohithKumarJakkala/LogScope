@@ -32,7 +32,7 @@ public class ErrorRateAggregator
     private static final long GC_EVENT_THRESHOLD = 10;
 
     @Override
-    public void process(String serviceName,
+    public void process(String tenantServiceKey,
                         ProcessWindowFunction<TelemetryEvent, AlertEvent, String, TimeWindow>.Context context,
                         Iterable<TelemetryEvent> events,
                         Collector<AlertEvent> out) {
@@ -42,6 +42,15 @@ public class ErrorRateAggregator
         long securityEvents = 0;
         long connectionFailures = 0;
         long gcEvents = 0;
+
+        // Extract tenant_id and service_name from the composite key
+        String tenantId = "default";
+        String serviceName = tenantServiceKey;
+        int colonIdx = tenantServiceKey.indexOf(':');
+        if (colonIdx >= 0) {
+            tenantId = tenantServiceKey.substring(0, colonIdx);
+            serviceName = tenantServiceKey.substring(colonIdx + 1);
+        }
 
         for (TelemetryEvent event : events) {
             totalEvents++;
@@ -70,12 +79,12 @@ public class ErrorRateAggregator
         // ── Error Rate Alert ──
         if (errorRate > ERROR_RATE_THRESHOLD) {
             String message = String.format(
-                    "Error rate %.2f%% exceeds threshold %.2f%% for service '%s' in window [%d, %d]",
-                    errorRate * 100, ERROR_RATE_THRESHOLD * 100, serviceName,
+                    "Error rate %.2f%% exceeds threshold %.2f%% for service '%s' (tenant '%s') in window [%d, %d]",
+                    errorRate * 100, ERROR_RATE_THRESHOLD * 100, serviceName, tenantId,
                     context.window().getStart(), context.window().getEnd());
 
             out.collect(new AlertEvent(
-                    serviceName, "ERROR_RATE_THRESHOLD", message,
+                    serviceName, tenantId, "ERROR_RATE_THRESHOLD", message,
                     context.window().getStart(), context.window().getEnd(),
                     errorRate, totalEvents));
 
@@ -85,12 +94,12 @@ public class ErrorRateAggregator
         // ── Security Alert ──
         if (securityEvents > 0) {
             String message = String.format(
-                    "%d security events detected for service '%s' in window [%d, %d]",
-                    securityEvents, serviceName,
+                    "%d security events detected for service '%s' (tenant '%s') in window [%d, %d]",
+                    securityEvents, serviceName, tenantId,
                     context.window().getStart(), context.window().getEnd());
 
             out.collect(new AlertEvent(
-                    serviceName, "SECURITY_EVENT", message,
+                    serviceName, tenantId, "SECURITY_EVENT", message,
                     context.window().getStart(), context.window().getEnd(),
                     errorRate, totalEvents));
 
@@ -100,12 +109,12 @@ public class ErrorRateAggregator
         // ── Connection Failure Storm Alert ──
         if (connectionFailures >= CONNECTION_FAILURE_THRESHOLD) {
             String message = String.format(
-                    "%d connection failures for service '%s' in window [%d, %d]",
-                    connectionFailures, serviceName,
+                    "%d connection failures for service '%s' (tenant '%s') in window [%d, %d]",
+                    connectionFailures, serviceName, tenantId,
                     context.window().getStart(), context.window().getEnd());
 
             out.collect(new AlertEvent(
-                    serviceName, "CONNECTION_FAILURE_STORM", message,
+                    serviceName, tenantId, "CONNECTION_FAILURE_STORM", message,
                     context.window().getStart(), context.window().getEnd(),
                     errorRate, totalEvents));
 
@@ -115,12 +124,12 @@ public class ErrorRateAggregator
         // ── GC Pressure Alert ──
         if (gcEvents >= GC_EVENT_THRESHOLD) {
             String message = String.format(
-                    "%d GC events for service '%s' in window [%d, %d]",
-                    gcEvents, serviceName,
+                    "%d GC events for service '%s' (tenant '%s') in window [%d, %d]",
+                    gcEvents, serviceName, tenantId,
                     context.window().getStart(), context.window().getEnd());
 
             out.collect(new AlertEvent(
-                    serviceName, "GC_PRESSURE", message,
+                    serviceName, tenantId, "GC_PRESSURE", message,
                     context.window().getStart(), context.window().getEnd(),
                     errorRate, totalEvents));
 

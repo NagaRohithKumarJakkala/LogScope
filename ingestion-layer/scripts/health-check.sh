@@ -55,6 +55,7 @@ echo ""
 echo "── Monitoring ──"
 check_service "Prometheus" "http://localhost:9090/-/healthy" || ((failures++))
 check_service "Grafana" "http://localhost:3000/api/health" || ((failures++))
+check_service "Alertmanager" "http://localhost:9093/-/healthy" || ((failures++))
 
 echo ""
 if [ $failures -gt 0 ]; then

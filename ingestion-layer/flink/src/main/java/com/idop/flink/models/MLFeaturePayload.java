@@ -27,6 +27,9 @@ public class MLFeaturePayload implements Serializable {
     @JsonProperty("service_name")
     private String serviceName;
 
+    @JsonProperty("tenant_id")
+    private String tenantId = "default";
+
     @JsonProperty("window_start_epoch_ms")
     private long windowStartEpochMs;
 
@@ -216,6 +219,9 @@ public class MLFeaturePayload implements Serializable {
 
     public String getServiceName() { return serviceName; }
     public void setServiceName(String serviceName) { this.serviceName = serviceName; }
+
+    public String getTenantId() { return tenantId != null ? tenantId : "default"; }
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 
     public long getWindowStartEpochMs() { return windowStartEpochMs; }
     public void setWindowStartEpochMs(long v) { this.windowStartEpochMs = v; }

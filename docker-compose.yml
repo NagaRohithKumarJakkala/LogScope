@@ -1,14 +1,17 @@
 # ═══════════════════════════════════════════════════════════════
-# Integration Test: Edge Agent + Ingestion Layer (Combined Stack)
+# IDOP - Unified Docker Compose
+# Intelligence-Driven Observability Platform
 #
 # Data Flow:
 #   OTel Apps → [Edge Agent:4317] → normalize+PII-mask →
 #     TCP:9000 → [Vector Aggregator] → validate+feature+route →
 #       Redpanda hot/cold/dlq → ClickHouse (cold) + Flink (hot)
+#       → Grafana + Portal (frontend)
 #
 # Usage:
-#   docker compose up -d
-#   docker compose --profile demo up -d   (with OTel demo traffic)
+#   make up          (start everything)
+#   make up-demo     (start with OTel demo traffic)
+#   make generate    (send test data through the full pipeline)
 # ═══════════════════════════════════════════════════════════════
 
 services:
@@ -17,19 +20,19 @@ services:
   # EDGE AGENT TIER
   # ─────────────────────────────────────────────────────────────
 
-  # Vector Edge Agent (unchanged production config)
+  # Vector Edge Agent (normalizes + PII masks telemetry)
   vector-edge:
     image: timberio/vector:latest-alpine
-    container_name: integ-vector-edge
+    container_name: idop-vector-edge
     volumes:
-      - ../vector-pipeline/vector.toml:/etc/vector/vector.toml:ro
-      - ../vector-pipeline/configs.d:/etc/vector/configs.d:ro
-      - ../vector-pipeline/certs:/certs:ro
-      - ../vector-pipeline/buffers:/var/lib/vector/buffer
+      - ./vector-pipeline/vector.toml:/etc/vector/vector.toml:ro
+      - ./vector-pipeline/configs.d:/etc/vector/configs.d:ro
+      - ./vector-pipeline/certs:/certs:ro
+      - ./vector-pipeline/buffers:/var/lib/vector/buffer
     ports:
-      - "4317:4317"     # OTLP gRPC  (send test telemetry here)
+      - "4317:4317"     # OTLP gRPC  (send telemetry here)
       - "4318:4318"     # OTLP HTTP
-      - "8686:8686"     # Vector Edge API
+      - "8688:8686"     # Vector Edge API (remapped to avoid clash with aggregator)
       - "5140:5140"     # Legacy syslog
       - "9001:9001"     # Legacy raw TCP
     command:
@@ -38,6 +41,10 @@ services:
       - "--config"
       - "/etc/vector/configs.d/*.toml"
       - "--watch-config"
+    environment:
+      - UPSTREAM_ADDRESS=dummy-lb:9000
+      - TENANT_ID=${TENANT_ID:-default}
+      - VECTOR_LOG=${VECTOR_LOG:-info}
     depends_on:
       vector-aggregator:
         condition: service_healthy
@@ -50,44 +57,36 @@ services:
           memory: 512M
     restart: unless-stopped
     networks:
-      - integration-net
+      - idop-net
 
   # Legacy Mock Server (provides legacy HTTP poll endpoint)
   legacy-server:
-    build: ../vector-pipeline/legacy-server
-    container_name: integ-legacy-server
+    build: ./vector-pipeline/legacy-server
+    container_name: idop-legacy-server
     ports:
       - "8084:8080"     # Remapped to avoid port conflict with Redpanda Console
     restart: unless-stopped
     networks:
-      - integration-net
+      - idop-net
 
   # OTel Demo (optional: generates realistic OTLP traffic)
   otel-demo:
     image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest
-    container_name: integ-otel-demo
+    container_name: idop-otel-demo
     command:
       - logs
       - --otlp-endpoint=vector-edge:4317
       - --otlp-insecure
       - --duration=120s
       - --rate=100
-      - --service=integration-demo-svc
-      - --body="Integration test log user@example.com card 4111111111111111"
+      - --service=demo-microservice
+      - --body="Demo log user@example.com card 4111111111111111"
     depends_on:
       - vector-edge
     profiles:
       - demo
     networks:
-      - integration-net
-
-  # ─────────────────────────────────────────────────────────────
-  # Dummy-LB replacement: the edge agent sinks TCP JSON to
-  # port 9000. We point it at the Vector Aggregator's new
-  # edge_tcp source (added in vector-aggregator-integration.yaml).
-  # The service alias "dummy-lb" matches the edge agent's
-  # sink address so NO config changes are needed.
-  # ─────────────────────────────────────────────────────────────
+      - idop-net
 
   # ─────────────────────────────────────────────────────────────
   # INGESTION LAYER TIER
@@ -95,12 +94,12 @@ services:
 
   # Envoy Load Balancer (ingestion entry point)
   envoy:
-    build: ../ingestion-layer/envoy
-    container_name: integ-envoy
+    build: ./ingestion-layer/envoy
+    container_name: idop-envoy
     restart: unless-stopped
     ports:
-      - "10000:10000"   # gRPC/HTTP2 ingress
-      - "9901:9901"     # Admin API
+      - "${ENVOY_LISTEN_PORT:-10000}:10000"   # gRPC/HTTP2 ingress
+      - "${ENVOY_ADMIN_PORT:-9901}:9901"      # Admin API
     depends_on:
       vector-aggregator:
         condition: service_healthy
@@ -111,25 +110,24 @@ services:
       start_period: 10s
       retries: 3
     networks:
-      - integration-net
+      - idop-net
 
-  # Vector Aggregator (with extra TCP socket source for edge agent)
+  # Vector Aggregator (with TCP socket source for edge agent)
   vector-aggregator:
-    build: ../ingestion-layer/vector-aggregator
-    container_name: integ-vector-aggregator
+    build: ./ingestion-layer/vector-aggregator
+    container_name: idop-vector-aggregator
     restart: unless-stopped
     environment:
       - VECTOR_LOG=info
-      - REDPANDA_BROKER=redpanda:9092
+      - REDPANDA_BROKER=${REDPANDA_BROKER:-redpanda:9092}
     ports:
-      - "18686:8686"    # Vector Aggregator API
-      - "14317:4317"    # OTLP gRPC (aggregator)
-      - "8687:8687"     # HTTP JSON source
-      - "9598:9598"     # Prometheus metrics
+      - "${VECTOR_AGG_PORT:-8686}:8686"       # Vector API
+      - "${VECTOR_AGG_GRPC_PORT:-14317}:4317" # OTLP gRPC (aggregator)
+      - "${VECTOR_HEALTH_PORT:-8687}:8687"    # HTTP JSON source
+      - "9598:9598"                           # Prometheus metrics
     volumes:
-      # Mount the integration config with the extra edge_tcp source
-      - ./vector-aggregator-integration.yaml:/etc/vector/vector.yaml:ro
-      - ../ingestion-layer/vector-aggregator/vrl:/etc/vector/vrl:ro
+      - ./ingestion-layer/vector-aggregator/vector.yaml:/etc/vector/vector.yaml:ro
+      - ./ingestion-layer/vector-aggregator/vrl:/etc/vector/vrl:ro
     depends_on:
       redpanda:
         condition: service_healthy
@@ -143,14 +141,18 @@ services:
     # The edge agent's sink targets "dummy-lb:9000", so we alias
     # this container as "dummy-lb" on the network.
     networks:
-      integration-net:
+      idop-net:
         aliases:
           - dummy-lb
 
-  # Redpanda Kafka Broker
+  # ─────────────────────────────────────────────────────────────
+  # DATA STORES
+  # ─────────────────────────────────────────────────────────────
+
+  # Redpanda Kafka Broker (Durable Buffer)
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v24.1.1
-    container_name: integ-redpanda
+    container_name: idop-redpanda
     restart: unless-stopped
     command:
       - redpanda
@@ -162,76 +164,78 @@ services:
       - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
       - --rpc-addr redpanda:33145
       - --advertise-rpc-addr redpanda:33145
-      - --smp 1
-      - --memory 1G
-      - --default-log-level=info
+      - --smp 2
+      - --memory 2G
+      - --reserve-memory 0M
+      - --default-log-level=warn
+      - --unsafe-bypass-fsync=1
     ports:
       - "19092:19092"   # Kafka API (external)
-      - "18082:18082"   # Pandaproxy
-      - "18081:18081"   # Schema Registry
+      - "18082:18082"   # Pandaproxy (external)
+      - "18081:18081"   # Schema Registry (external)
       - "9644:9644"     # Admin API
     volumes:
       - redpanda-data:/var/lib/redpanda/data
-      - ../ingestion-layer/redpanda/scripts:/etc/redpanda/scripts:ro
+      - ./ingestion-layer/redpanda/scripts:/etc/redpanda/scripts:ro
     healthcheck:
       test: ["CMD", "rpk", "cluster", "health"]
       interval: 10s
       timeout: 5s
       retries: 5
     networks:
-      - integration-net
+      - idop-net
 
   # Redpanda Console (Kafka UI)
   redpanda-console:
     image: docker.redpanda.com/redpandadata/console:v2.4.5
-    container_name: integ-redpanda-console
+    container_name: idop-redpanda-console
     restart: unless-stopped
     environment:
       - CONFIG_FILEPATH=/etc/redpanda/console-config.yaml
     ports:
       - "8080:8080"
     volumes:
-      - ../ingestion-layer/redpanda/console-config.yaml:/etc/redpanda/console-config.yaml:ro
+      - ./ingestion-layer/redpanda/console-config.yaml:/etc/redpanda/console-config.yaml:ro
     depends_on:
       redpanda:
         condition: service_healthy
     networks:
-      - integration-net
+      - idop-net
 
   # Topic Initialization (run-once)
   redpanda-init:
     image: docker.redpanda.com/redpandadata/redpanda:v24.1.1
-    container_name: integ-redpanda-init
+    container_name: idop-redpanda-init
     entrypoint: ["/bin/bash", "/etc/redpanda/scripts/create-topics.sh"]
     environment:
       - REDPANDA_BROKER=redpanda:9092
     volumes:
-      - ../ingestion-layer/redpanda/scripts/create-topics.sh:/etc/redpanda/scripts/create-topics.sh:ro
+      - ./ingestion-layer/redpanda/scripts/create-topics.sh:/etc/redpanda/scripts/create-topics.sh:ro
     depends_on:
       redpanda:
         condition: service_healthy
     restart: "no"
     networks:
-      - integration-net
+      - idop-net
 
   # ClickHouse (Cold Path Storage)
-  # NOTE: ClickHouse native TCP is remapped to 19000 because port 9000
-  # is used by the aggregator's edge_tcp source (aliased as dummy-lb).
+  # NOTE: Native TCP remapped to 19000 because port 9000 is used
+  # by the aggregator's edge_tcp source (aliased as dummy-lb).
   clickhouse:
-    build: ../ingestion-layer/clickhouse
-    container_name: integ-clickhouse
+    build: ./ingestion-layer/clickhouse
+    container_name: idop-clickhouse
     restart: unless-stopped
     ports:
-      - "8123:8123"     # HTTP interface
-      - "19000:9000"    # Native TCP (remapped to avoid edge_tcp conflict)
+      - "${CLICKHOUSE_HTTP_PORT:-8123}:8123"   # HTTP interface
+      - "19000:9000"                           # Native TCP (remapped)
     environment:
-      - CLICKHOUSE_USER=default
-      - CLICKHOUSE_PASSWORD=changeme
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER:-default}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-changeme}
       - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     volumes:
       - clickhouse-data:/var/lib/clickhouse
-      - ../ingestion-layer/clickhouse/config.xml:/etc/clickhouse-server/config.d/custom.xml:ro
-      - ../ingestion-layer/clickhouse/users.xml:/etc/clickhouse-server/users.d/custom.xml:ro
+      - ./ingestion-layer/clickhouse/config.xml:/etc/clickhouse-server/config.d/custom.xml:ro
+      - ./ingestion-layer/clickhouse/users.xml:/etc/clickhouse-server/users.d/custom.xml:ro
     depends_on:
       redpanda:
         condition: service_healthy
@@ -241,24 +245,27 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - integration-net
+      - idop-net
 
-  # Flink JobManager (Hot Path)
+  # ─────────────────────────────────────────────────────────────
+  # STREAM PROCESSING (HOT PATH)
+  # ─────────────────────────────────────────────────────────────
+
   flink-jobmanager:
-    build: ../ingestion-layer/flink
-    container_name: integ-flink-jobmanager
+    build: ./ingestion-layer/flink
+    container_name: idop-flink-jobmanager
     restart: unless-stopped
     command: jobmanager
     ports:
-      - "8081:8081"     # Web UI
-      - "9249:9249"     # Prometheus metrics
+      - "${FLINK_JOBMANAGER_PORT:-8081}:8081"  # Web UI
+      - "9249:9249"                            # Prometheus metrics
     environment:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
         state.backend: rocksdb
         state.checkpoints.dir: file:///opt/flink/checkpoints
-        execution.checkpointing.interval: 60000
+        execution.checkpointing.interval: ${FLINK_CHECKPOINT_INTERVAL_MS:-30000}
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
         metrics.reporter.prom.port: 9249
     volumes:
@@ -273,18 +280,18 @@ services:
       start_period: 30s
       retries: 5
     networks:
-      - integration-net
+      - idop-net
 
   flink-taskmanager:
-    build: ../ingestion-layer/flink
-    container_name: integ-flink-taskmanager
+    build: ./ingestion-layer/flink
+    container_name: idop-flink-taskmanager
     restart: unless-stopped
     command: taskmanager
     environment:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
-        taskmanager.numberOfTaskSlots: 2
+        taskmanager.numberOfTaskSlots: ${FLINK_PARALLELISM:-4}
         state.backend: rocksdb
         state.checkpoints.dir: file:///opt/flink/checkpoints
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
@@ -295,12 +302,12 @@ services:
       flink-jobmanager:
         condition: service_healthy
     networks:
-      - integration-net
+      - idop-net
 
   # Flink Job Submission (run-once)
   flink-job-submit:
-    build: ../ingestion-layer/flink
-    container_name: integ-flink-job-submit
+    build: ./ingestion-layer/flink
+    container_name: idop-flink-job-submit
     entrypoint: ["/opt/flink/bin/flink"]
     command: ["run", "-d", "-m", "flink-jobmanager:8081", "/opt/flink/usrlib/ingestion-hot-path-1.0.0.jar"]
     depends_on:
@@ -310,17 +317,18 @@ services:
         condition: service_completed_successfully
     restart: "no"
     networks:
-      - integration-net
+      - idop-net
 
   # ─────────────────────────────────────────────────────────────
-  # MONITORING (lightweight — only Prometheus for test metrics)
+  # MONITORING STACK
   # ─────────────────────────────────────────────────────────────
+
   prometheus:
-    build: ../ingestion-layer/monitoring/prometheus
-    container_name: integ-prometheus
+    build: ./ingestion-layer/monitoring/prometheus
+    container_name: idop-prometheus
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - prometheus-data:/prometheus
     healthcheck:
@@ -330,14 +338,82 @@ services:
       start_period: 10s
       retries: 3
     networks:
-      - integration-net
+      - idop-net
+
+  grafana:
+    build: ./ingestion-layer/monitoring/grafana
+    container_name: idop-grafana
+    restart: unless-stopped
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource
+      # Portal Embedding Support
+      - GF_SECURITY_ALLOW_EMBEDDING=true
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_USERS_DEFAULT_THEME=dark
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    networks:
+      - idop-net
+
+  alertmanager:
+    build: ./ingestion-layer/monitoring/alertmanager
+    container_name: idop-alertmanager
+    restart: unless-stopped
+    ports:
+      - "${ALERTMANAGER_PORT:-9093}:9093"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9093/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    networks:
+      - idop-net
+
+  # ─────────────────────────────────────────────────────────────
+  # DEVELOPER PORTAL (Frontend)
+  # ─────────────────────────────────────────────────────────────
+
+  portal:
+    build: ./portal
+    container_name: idop-portal
+    restart: unless-stopped
+    ports:
+      - "${PORTAL_PORT:-7000}:7000"
+    depends_on:
+      grafana:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:7000/health || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    networks:
+      - idop-net
 
 volumes:
   redpanda-data:
   clickhouse-data:
   flink-checkpoints:
   prometheus-data:
+  grafana-data:
 
 networks:
-  integration-net:
+  idop-net:
     driver: bridge

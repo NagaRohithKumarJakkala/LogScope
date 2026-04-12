@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS telemetry.logs
     parent_span_id    String                CODEC(ZSTD(1)),
     service_name      LowCardinality(String),
     service_version   LowCardinality(String),
+    tenant_id         LowCardinality(String),
 
     -- Tier 2: Classification
     severity_text     LowCardinality(String),
@@ -50,8 +51,8 @@ CREATE TABLE IF NOT EXISTS telemetry.logs
     inserted_at       DateTime DEFAULT now()
 )
 ENGINE = MergeTree()
-PARTITION BY (toYYYYMMDD(timestamp), service_name)
-ORDER BY (service_name, severity, timestamp, trace_id)
+PARTITION BY (toYYYYMMDD(timestamp), tenant_id)
+ORDER BY (tenant_id, service_name, severity, timestamp, trace_id)
 TTL toDateTime(timestamp) + INTERVAL 7 DAY   -- REQ-RET-1: 7-day hot retention
 SETTINGS
     index_granularity = 8192,

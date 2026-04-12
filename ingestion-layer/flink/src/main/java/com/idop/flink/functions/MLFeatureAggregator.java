@@ -50,10 +50,19 @@ public class MLFeatureAggregator
     };
 
     @Override
-    public void process(String serviceName,
+    public void process(String tenantServiceKey,
                         ProcessWindowFunction<TelemetryEvent, MLFeaturePayload, String, TimeWindow>.Context context,
                         Iterable<TelemetryEvent> events,
                         Collector<MLFeaturePayload> out) throws Exception {
+
+        // Extract tenant_id and service_name from the composite key
+        String tenantId = "default";
+        String serviceName = tenantServiceKey;
+        int colonIdx = tenantServiceKey.indexOf(':');
+        if (colonIdx >= 0) {
+            tenantId = tenantServiceKey.substring(0, colonIdx);
+            serviceName = tenantServiceKey.substring(colonIdx + 1);
+        }
 
         // ────────────────────────────────────────────────
         // Accumulators
@@ -245,6 +254,7 @@ public class MLFeatureAggregator
         // ────────────────────────────────────────────────
         MLFeaturePayload payload = new MLFeaturePayload();
         payload.setServiceName(serviceName);
+        payload.setTenantId(tenantId);
         payload.setWindowStartEpochMs(context.window().getStart());
         payload.setWindowEndEpochMs(context.window().getEnd());
         long windowDurSec = (context.window().getEnd() - context.window().getStart()) / 1000;

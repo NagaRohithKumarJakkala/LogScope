@@ -32,6 +32,9 @@ public class TelemetryEvent implements Serializable {
     @JsonProperty("service_version")
     private String serviceVersion;
 
+    @JsonProperty("tenant_id")
+    private String tenantId = "default";
+
     @JsonProperty("severity_text")
     private String severityText;
 
@@ -119,6 +122,9 @@ public class TelemetryEvent implements Serializable {
 
     public String getServiceVersion() { return serviceVersion; }
     public void setServiceVersion(String serviceVersion) { this.serviceVersion = serviceVersion; }
+
+    public String getTenantId() { return tenantId != null ? tenantId : "default"; }
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 
     public String getSeverityText() { return severityText; }
     public void setSeverityText(String severityText) { this.severityText = severityText; }

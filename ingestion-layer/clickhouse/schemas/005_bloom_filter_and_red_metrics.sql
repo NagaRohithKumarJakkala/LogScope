@@ -15,6 +15,12 @@ ALTER TABLE telemetry.logs
     TYPE bloom_filter(0.01)
     GRANULARITY 4;
 
+-- Index on tenant_id for fast per-tenant queries
+ALTER TABLE telemetry.logs
+    ADD INDEX IF NOT EXISTS idx_tenant_id_bloom tenant_id
+    TYPE bloom_filter(0.01)
+    GRANULARITY 4;
+
 -- ═══════════════════════════════════════════════════════════
 -- 006: Materialized View for RED Metrics (Grafana Dashboards)
 -- REQ-5.5: Dashboards query pre-computed materialized views
@@ -24,6 +30,7 @@ ALTER TABLE telemetry.logs
 CREATE TABLE IF NOT EXISTS telemetry.red_metrics_1m
 (
     window_start      DateTime       CODEC(DoubleDelta),
+    tenant_id         LowCardinality(String),
     service_name      LowCardinality(String),
     total_requests    UInt64,
     error_count       UInt64,
@@ -33,7 +40,7 @@ CREATE TABLE IF NOT EXISTS telemetry.red_metrics_1m
 )
 ENGINE = SummingMergeTree()
 PARTITION BY toYYYYMMDD(window_start)
-ORDER BY (service_name, window_start)
+ORDER BY (tenant_id, service_name, window_start)
 TTL window_start + INTERVAL 30 DAY;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS telemetry.red_metrics_1m_mv
@@ -41,6 +48,7 @@ TO telemetry.red_metrics_1m
 AS
 SELECT
     toStartOfMinute(timestamp) AS window_start,
+    tenant_id,
     service_name,
     count()                     AS total_requests,
     countIf(severity IN ('ERROR', 'CRITICAL', 'FATAL')) AS error_count,
@@ -48,4 +56,4 @@ SELECT
     quantile(0.95)(if(duration_ms >= 0, duration_ms, 0)) AS p95_latency_ms,
     quantile(0.99)(if(duration_ms >= 0, duration_ms, 0)) AS p99_latency_ms
 FROM telemetry.logs
-GROUP BY window_start, service_name;
+GROUP BY window_start, tenant_id, service_name;

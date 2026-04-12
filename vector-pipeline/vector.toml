@@ -55,12 +55,24 @@ mode = "tcp"
 
 # ---------------------------------------------------------------------------
 # Legacy Raw TCP Socket (Services that dump raw unformatted strings via TCP)
+# Codec is JSON so structured fields (level, service, message) are extracted.
+# Falls back gracefully: non-JSON lines land in .message as a string.
 # ---------------------------------------------------------------------------
 [sources.legacy_tcp_socket]
 type = "socket"
 address = "0.0.0.0:9001"
 mode = "tcp"
-decoding.codec = "bytes"
+decoding.codec = "json"
+
+# ---------------------------------------------------------------------------
+# App Logs File Source (Plug-and-play for classmates)
+# Mount your app's log directory to /app/logs inside the agent container.
+# Any .log or .json file written there is automatically tailed.
+# ---------------------------------------------------------------------------
+[sources.app_logs]
+type = "file"
+include = ["/app/logs/**/*.log", "/app/logs/**/*.json"]
+read_from = "end"
 
 # ---------------------------------------------------------------------------
 # Legacy Journald (Systemd services running locally)
@@ -117,7 +129,8 @@ inputs = [
   "legacy_http", 
   "legacy_file", 
   "legacy_syslog", 
-  "legacy_tcp_socket"
+  "legacy_tcp_socket",
+  "app_logs"
 ]
 drop_on_abort = true
 reroute_dropped = true
@@ -214,8 +227,11 @@ if !exists(.service_version) || is_null(.service_version) {
 }
 
 # Tenant ID: enables multi-tenant isolation, routing, and compliance
-if !exists(.tenant_id) || is_null(.tenant_id) {
-    .tenant_id = "default"
+# If the event already has a tenant_id, keep it. Otherwise, fall back to
+# the TENANT_ID env var (set per-deployment), then to "default".
+tenant_env = get_env_var("TENANT_ID") ?? "default"
+if !exists(.tenant_id) || is_null(.tenant_id) || to_string!(.tenant_id) == "" {
+    .tenant_id = tenant_env
 } else {
     .tenant_id = to_string!(.tenant_id)
 }
@@ -540,7 +556,7 @@ if exists(.session_id) {
 [sinks.upstream]
 type = "socket"
 inputs = ["t2_masking"]
-address = "dummy-lb:9000"
+address = "${UPSTREAM_ADDRESS:-dummy-lb:9000}"
 mode = "tcp"
 encoding.codec = "json"
 

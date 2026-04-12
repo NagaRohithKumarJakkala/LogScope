@@ -10,6 +10,8 @@ Usage:
     python generate-test-data.py --mode kafka --count 5000
     python generate-test-data.py --mode mixed --count 2000
     python generate-test-data.py --mode http --count 1000 --envoy
+    python generate-test-data.py --mode http --count 500 --tenant team-alice
+    python generate-test-data.py --mode http --count 200 --multi-tenant
 """
 
 import argparse
@@ -45,6 +47,11 @@ SIGNAL_TYPES = ["log", "trace"]
 ENVIRONMENTS = ["production", "staging", "development"]
 SERVICE_VERSIONS = ["v1.0.0", "v2.3.1", "v3.0.0-rc1", "unknown"]
 
+TENANTS = [
+    "team-alice", "team-bob", "team-charlie",
+    "team-delta", "team-echo",
+]
+
 LOG_TEMPLATES = [
     "Request processed successfully in {latency}ms",
     "Database query completed: {query_type} on {table}",
@@ -72,7 +79,7 @@ def generate_span_id():
     return uuid.uuid4().hex[:16]
 
 
-def generate_event():
+def generate_event(tenant_id=None):
     """Generate a single telemetry event matching the Universal Telemetry Schema."""
     service = random.choice(SERVICES)
     severity = random.choices(SEVERITIES, weights=SEVERITY_WEIGHTS, k=1)[0]
@@ -119,6 +126,7 @@ def generate_event():
         "parent_span_id": generate_span_id() if random.random() > 0.3 else "none",
         "service_name": service,
         "service_version": random.choice(SERVICE_VERSIONS),
+        "tenant_id": tenant_id or random.choice(TENANTS),
 
         # Tier 2: Classification
         "severity_text": severity,
@@ -147,24 +155,69 @@ def generate_event():
 
 
 def send_http(events, url=None):
-    """Send events to Vector Aggregator via HTTP (optionally through Envoy)."""
-    import urllib.request
+    """Send events to Vector Aggregator via HTTP with batched JSON arrays and concurrency."""
+    import concurrent.futures
+    import time
 
-    target = url or VECTOR_HTTP_URL
-    for i, event in enumerate(events):
-        data = json.dumps(event).encode("utf-8")
-        req = urllib.request.Request(
-            target,
-            data=data,
-            headers={"Content-Type": "application/json"},
-        )
-        try:
-            urllib.request.urlopen(req, timeout=5)
-        except Exception as e:
-            print(f"  Failed to send event {i}: {e}", file=sys.stderr)
+    try:
+        import requests as req_lib
+        from requests.adapters import HTTPAdapter
+        session = req_lib.Session()
+        adapter = HTTPAdapter(pool_connections=20, pool_maxsize=20)
+        session.mount("http://", adapter)
 
-        if (i + 1) % 100 == 0:
-            print(f"  Sent {i + 1}/{len(events)} events")
+        target = url or VECTOR_HTTP_URL
+
+        # Vector http_server with encoding=json accepts JSON arrays —
+        # each array element becomes a separate event. This is 100x fewer
+        # HTTP round-trips than sending 1 event per POST.
+        BATCH_SIZE = 100        # events per HTTP POST
+        CONCURRENCY = 10        # parallel HTTP POSTs
+
+        def _post_batch(batch):
+            """Send a batch of events as a JSON array in a single POST."""
+            try:
+                resp = session.post(target, json=batch, timeout=10)
+                return len(batch) if resp.status_code < 300 else 0
+            except Exception:
+                return 0
+
+        # Split events into batches of BATCH_SIZE
+        batches = [events[i:i + BATCH_SIZE] for i in range(0, len(events), BATCH_SIZE)]
+
+        sent = 0
+        start = time.perf_counter()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as executor:
+            for result in executor.map(_post_batch, batches):
+                sent += result
+                if sent % 500 == 0 or sent == len(events):
+                    elapsed = time.perf_counter() - start
+                    rate = sent / elapsed if elapsed > 0 else 0
+                    print(f"  Sent {sent}/{len(events)} events ({rate:.0f} ev/s)")
+
+        elapsed = time.perf_counter() - start
+        rate = sent / elapsed if elapsed > 0 else 0
+        print(f"  Done: {sent}/{len(events)} events in {elapsed:.1f}s ({rate:.0f} events/sec)")
+        session.close()
+    except ImportError:
+        # Fallback to urllib (slower, sequential)
+        import urllib.request
+
+        target = url or VECTOR_HTTP_URL
+        for i, event in enumerate(events):
+            data = json.dumps(event).encode("utf-8")
+            req = urllib.request.Request(
+                target,
+                data=data,
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                urllib.request.urlopen(req, timeout=5)
+            except Exception as e:
+                print(f"  Failed to send event {i}: {e}", file=sys.stderr)
+
+            if (i + 1) % 100 == 0:
+                print(f"  Sent {i + 1}/{len(events)} events")
 
 
 def send_kafka(events):
@@ -252,14 +305,37 @@ def main():
         action="store_true",
         help="Route HTTP traffic through Envoy (port 10000) instead of directly to Vector (port 8687)",
     )
+    parser.add_argument(
+        "--tenant",
+        type=str,
+        default=None,
+        help="Fixed tenant_id for all events (e.g. team-alice). Omit for random tenants.",
+    )
+    parser.add_argument(
+        "--multi-tenant",
+        action="store_true",
+        help="Generate events for all predefined tenants (round-robin).",
+    )
     args = parser.parse_args()
 
     http_target = ENVOY_URL if args.envoy else VECTOR_HTTP_URL
     if args.mode in ("http", "mixed"):
         print(f"HTTP target: {http_target} ({'via Envoy' if args.envoy else 'direct to Vector'})")
 
+    tenant_label = args.tenant or ('multi-tenant' if args.multi_tenant else 'random')
+    print(f"Tenant mode: {tenant_label}")
     print(f"Generating {args.count} telemetry events...")
-    events = [generate_event() for _ in range(args.count)]
+
+    events = []
+    for i in range(args.count):
+        if args.tenant:
+            tid = args.tenant
+        elif args.multi_tenant:
+            tid = TENANTS[i % len(TENANTS)]
+        else:
+            tid = None  # random
+        events.append(generate_event(tenant_id=tid))
+
     print(f"Generated {len(events)} events. Sending via {args.mode}...")
 
     if args.mode == "http":

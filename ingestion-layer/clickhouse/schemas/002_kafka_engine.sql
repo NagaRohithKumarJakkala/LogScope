@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS telemetry_staging.kafka_telemetry_cold
     parent_span_id      String,
     service_name        String,
     service_version     String,
+    tenant_id           String,
 
     -- Tier 2: Classification
     severity_text       String,
@@ -51,6 +52,7 @@ SETTINGS
     kafka_topic_list = 'telemetry-cold',
     kafka_group_name = 'clickhouse-cold-consumer',
     kafka_format = 'JSONEachRow',
-    kafka_num_consumers = 1,
-    kafka_max_block_size = 100000,       -- REQ-2.4: batch 100k rows
-    kafka_skip_broken_messages = 1000;
+    kafka_num_consumers = 4,
+    kafka_max_block_size = 65536,       -- Smaller blocks for faster flushes
+    kafka_skip_broken_messages = 1000,
+    kafka_poll_timeout_ms = 500;

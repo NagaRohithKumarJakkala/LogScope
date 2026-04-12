@@ -47,6 +47,7 @@ def make_telemetry_event(
     severity="INFO",
     body="Test log event",
     is_anomalous=False,
+    tenant_id="test-tenant",
 ):
     """Create a valid telemetry event matching the Universal Telemetry Schema."""
     now_ns = str(int(time.time() * 1e9))
@@ -58,6 +59,7 @@ def make_telemetry_event(
         "span_id": uuid.uuid4().hex[:16],
         "parent_span_id": "none",
         "service_name": service_name,
+        "tenant_id": tenant_id,
         "service_version": "v1.0.0",
         # Tier 2: Classification
         "severity_text": severity,

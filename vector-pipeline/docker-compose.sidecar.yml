@@ -1,0 +1,54 @@
+# =============================================================================
+# docker-compose.sidecar.yml
+#
+# Drop-in sidecar snippet. Add this file alongside your own docker-compose.yml
+# and start both together:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.sidecar.yml up -d
+#
+# Or merge the "vector-edge" service directly into your existing compose file.
+#
+# Environment variables you MUST set (in a .env file or shell):
+#   UPSTREAM_ADDRESS   — host:port of the central backend (e.g. 192.168.1.50:9000)
+#   TENANT_ID          — unique identifier for your team/project (e.g. team-alpha)
+#
+# Optional:
+#   VECTOR_PIPELINE_DIR — path to the cloned vector-pipeline/ folder
+#                         (default: ./vector-pipeline)
+#   APP_LOG_DIR         — host directory where your app writes .log files
+#                         (default: ./logs)
+# =============================================================================
+
+services:
+  vector-edge:
+    image: timberio/vector:latest-alpine
+    container_name: vector-edge
+    restart: unless-stopped
+    environment:
+      - UPSTREAM_ADDRESS=${UPSTREAM_ADDRESS:?Set UPSTREAM_ADDRESS to your backend host:port}
+      - TENANT_ID=${TENANT_ID:?Set TENANT_ID to your team/project name}
+      - VECTOR_LOG=${VECTOR_LOG:-info}
+    volumes:
+      # Agent configuration (read-only)
+      - ${VECTOR_PIPELINE_DIR:-./vector-pipeline}/vector.toml:/etc/vector/vector.toml:ro
+      - ${VECTOR_PIPELINE_DIR:-./vector-pipeline}/configs.d:/etc/vector/configs.d:ro
+      # Disk buffer (survives restarts)
+      - ${VECTOR_PIPELINE_DIR:-./vector-pipeline}/buffers:/var/lib/vector/buffer
+      # YOUR app's log directory → agent auto-tails *.log and *.json files
+      - ${APP_LOG_DIR:-./logs}:/app/logs:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC  — point your OTel SDK here
+      - "4318:4318"   # OTLP HTTP
+      - "9001:9001"   # Raw TCP/JSON — simplest: send a JSON line over a socket
+      - "8686:8686"   # Agent health API
+    command:
+      - "--config"
+      - "/etc/vector/vector.toml"
+      - "--config"
+      - "/etc/vector/configs.d/*.toml"
+      - "--watch-config"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M

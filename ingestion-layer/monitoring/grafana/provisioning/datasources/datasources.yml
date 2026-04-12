@@ -16,6 +16,7 @@ datasources:
     url: http://clickhouse:8123
     jsonData:
       defaultDatabase: telemetry
+      host: clickhouse
       port: 8123
       protocol: http
       username: grafana_reader

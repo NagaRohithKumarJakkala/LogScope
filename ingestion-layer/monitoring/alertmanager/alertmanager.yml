@@ -1,24 +1,35 @@
 # ─────────────────────────────────────────────────────────────
 # AlertManager Configuration
-# Routes alerts from Flink → PagerDuty / Slack
+# Routes alerts from Prometheus → Receivers
+# The portal reads alerts via the /api/v2/alerts REST endpoint
 # ─────────────────────────────────────────────────────────────
 global:
   resolve_timeout: 5m
 
+# ── Inhibition rules: critical silences warning for same alert
+inhibit_rules:
+  - source_matchers:
+      - severity = critical
+    target_matchers:
+      - severity = warning
+    equal: ["alertname"]
+
 route:
-  group_by: ["alertname", "service"]
+  group_by: ["alertname", "severity", "tenant_id"]
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h
   receiver: "default"
 
   routes:
+    # Critical alerts — shorter wait, faster repeat
     - match:
         severity: critical
       receiver: "critical-alerts"
       group_wait: 10s
       repeat_interval: 1h
 
+    # Security events — immediate
     - match:
         alertname: SecurityEvent
       receiver: "security-alerts"
@@ -26,17 +37,23 @@ route:
 
 receivers:
   - name: "default"
-    # Configure your notification channel here
+    # Webhook: point to your notification service
     # webhook_configs:
-    #   - url: "http://your-webhook-url"
+    #   - url: "http://your-webhook-endpoint/alerts"
+    #     send_resolved: true
 
   - name: "critical-alerts"
-    # Example: PagerDuty integration
+    # PagerDuty / Slack for critical
     # pagerduty_configs:
     #   - service_key: "YOUR_PAGERDUTY_KEY"
+    # slack_configs:
+    #   - api_url: "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK"
+    #     channel: "#critical-alerts"
+    #     send_resolved: true
 
   - name: "security-alerts"
-    # Example: Immediate Slack notification
+    # Immediate Slack notification for security events
     # slack_configs:
     #   - api_url: "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK"
     #     channel: "#security-alerts"
+    #     send_resolved: true

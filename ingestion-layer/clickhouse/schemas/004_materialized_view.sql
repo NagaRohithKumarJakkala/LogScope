@@ -21,6 +21,7 @@ SELECT
     parent_span_id,
     service_name,
     service_version,
+    tenant_id,
 
     -- Tier 2: Classification
     severity_text,

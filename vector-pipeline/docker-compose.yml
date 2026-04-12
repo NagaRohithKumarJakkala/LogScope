@@ -36,6 +36,10 @@ services:
       - "--watch-config"
     # the above tells Vector to load: vector.toml and configs.d/legacy.toml
     
+    environment:
+      - UPSTREAM_ADDRESS=${UPSTREAM_ADDRESS:-dummy-lb:9000}
+      - TENANT_ID=${TENANT_ID:-default}
+      - VECTOR_LOG=${VECTOR_LOG:-info}
     depends_on:
       - dummy-lb
       - legacy-server

@@ -1,0 +1,13 @@
+project: multisink
+
+sources:
+  - type: otel
+
+sinks:
+  - endpoint: http://collector:4318
+    protocol: http
+    priority: 1
+
+  - endpoint: http://loki:3100
+    protocol: loki
+    priority: 2

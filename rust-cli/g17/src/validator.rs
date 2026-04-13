@@ -1,0 +1,117 @@
+use crate::config::{Config, Sink, Source};
+use anyhow::{Result, bail};
+use std::collections::HashSet;
+
+pub fn validate(cfg: &Config) -> Result<()> {
+    validate_sources(cfg)?;
+    validate_routes(cfg)?;
+    validate_sinks(cfg)?;
+    Ok(())
+}
+
+//////////////////////////////////////////////////////////
+// SOURCE VALIDATION
+//////////////////////////////////////////////////////////
+
+fn validate_sources(cfg: &Config) -> Result<()> {
+    if cfg.sources.is_empty() {
+        bail!(
+            "No sources configured in g17.yaml. At least one source is required.\n\
+             Run 'g17 wizard' to configure sources or add sources to g17.yaml manually.\n\
+             Example: sources:\n  - type: otel\n    grpc_port: 4317\n    http_port: 4318"
+        );
+    }
+
+    let mut singleton_sources = HashSet::new();
+    for source in &cfg.sources {
+        let key = source_key(source);
+        if !singleton_sources.insert(key) {
+            bail!(
+                "Duplicate source type '{}' found in g17.yaml. Please keep only one entry for this source type.",
+                key
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn source_key(source: &Source) -> &'static str {
+    match source {
+        Source::OTel { .. } => "otel",
+        Source::Postgres { .. } => "postgres",
+        Source::MySql { .. } => "mysql",
+        Source::Redis { .. } => "redis",
+        Source::MongoDb { .. } => "mongodb",
+        Source::NodeJs { .. } => "nodejs",
+        Source::Nginx { .. } => "nginx",
+        Source::File { .. } => "file",
+        Source::Syslog { .. } => "syslog",
+        Source::Kafka { .. } => "kafka",
+        Source::Elasticsearch { .. } => "elasticsearch",
+        Source::Datadog { .. } => "datadog",
+    }
+}
+
+//////////////////////////////////////////////////////////
+// ROUTE VALIDATION
+//////////////////////////////////////////////////////////
+
+fn validate_routes(cfg: &Config) -> Result<()> {
+    if let Some(routes) = &cfg.routes {
+        let mut names = HashSet::new();
+
+        for r in routes {
+            if !names.insert(&r.name) {
+                bail!("Duplicate route name: {}", r.name);
+            }
+
+            if r.condition.trim().is_empty() {
+                bail!("Route '{}' has empty condition", r.name);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+//////////////////////////////////////////////////////////
+// SINK VALIDATION
+//////////////////////////////////////////////////////////
+
+fn validate_sinks(cfg: &Config) -> Result<()> {
+    let route_names: HashSet<String> = cfg
+        .routes
+        .as_ref()
+        .map(|r| r.iter().map(|x| x.name.clone()).collect())
+        .unwrap_or_default();
+
+    for (i, sink) in cfg.sinks.iter().enumerate() {
+        validate_sink_protocol(i, sink)?;
+        validate_sink_route(i, sink, &route_names)?;
+    }
+
+    Ok(())
+}
+
+fn validate_sink_protocol(i: usize, sink: &Sink) -> Result<()> {
+    let protocol = sink.protocol.as_deref().unwrap_or("http");
+
+    match protocol {
+        "http" | "loki" => Ok(()),
+        _ => bail!("Sink {} has invalid protocol: {}", i, protocol),
+    }
+}
+
+fn validate_sink_route(
+    i: usize,
+    sink: &Sink,
+    route_names: &HashSet<String>,
+) -> Result<()> {
+    if let Some(route) = &sink.route {
+        if !route_names.contains(route) {
+            bail!("Sink {} references unknown route: {}", i, route);
+        }
+    }
+    Ok(())
+}

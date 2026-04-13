@@ -1,0 +1,43 @@
+project: datadog-apm-integration
+
+sources:
+  - type: datadog
+    api_key: "${DATADOG_API_KEY}"
+    site: "datadoghq.com"
+    service: "g17-observability"
+  - type: otel
+    grpc_port: 4317
+    http_port: 4318
+
+transforms:
+  pii_masking: true
+
+routes:
+  - name: traces
+    condition: '.has("trace_id")'
+  - name: metrics
+    condition: '.has("metric_name")'
+  - name: logs
+    condition: '.has("message")'
+
+sinks:
+  - endpoint: "https://http-intake.logs.datadoghq.com/v1/input/"
+    protocol: datadog
+    route: logs
+    priority: 1
+
+  - endpoint: http://prometheus:9090
+    protocol: prometheus
+    route: metrics
+    priority: 2
+
+resources:
+  cpus: "4.0"
+  memory: "2G"
+
+buffer:
+  max_size_mb: 1000
+  max_events: 500
+  timeout_secs: 15
+  retry_attempts: 25
+  retry_backoff_secs: 5

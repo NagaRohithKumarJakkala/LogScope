@@ -1,0 +1,24 @@
+
+services:
+    vector:
+        image: timberio/vector:latest-alpine
+        volumes:
+            - ./vector.toml:/etc/vector/vector.toml:ro
+            - ./buffers:/var/lib/vector/buffer
+            - ./demo:/demo
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+        ports:
+          - "5140:5140"
+          - "8686:8686"
+          - "9000:9000"
+        command:
+            - "--config"
+            - "/etc/vector/vector.toml"
+        deploy:
+            resources:
+                limits:
+                    cpus: "2.0"
+                    memory: 512M
+        restart: unless-stopped
+        

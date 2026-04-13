@@ -7,28 +7,35 @@ Sends realistic telemetry through the FULL pipeline:
     Vector Aggregator → route → Redpanda → ClickHouse (cold) + Flink (hot)
     → visible in Portal (http://localhost:7000)
 
-Then verifies the data arrived in ClickHouse and prints a summary.
-
 Usage:
     python scripts/generate-e2e-data.py                      # 500 events via OTLP
-    python scripts/generate-e2e-data.py --count 2000          # 2000 events
-    python scripts/generate-e2e-data.py --multi-tenant        # round-robin tenants
-    python scripts/generate-e2e-data.py --tenant team-alice   # single tenant
-    python scripts/generate-e2e-data.py --skip-verify         # skip ClickHouse check
+    python scripts/generate-e2e-data.py --count 2000         # 2000 events
+    python scripts/generate-e2e-data.py --multi-tenant       # round-robin tenants
+    python scripts/generate-e2e-data.py --tenant team-alice  # single tenant
+    python scripts/generate-e2e-data.py --skip-verify        # skip ClickHouse check
 """
 
 import argparse
-import json
 import random
 import sys
 import time
 import uuid
+import concurrent.futures
+from typing import List, Dict, Optional, Any
 from datetime import datetime, timezone
 
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+except ImportError:
+    print("CRITICAL: 'requests' module not found.")
+    print("Please install it running: pip install requests")
+    sys.exit(1)
+
 # ── Endpoints ──
-EDGE_OTLP_HTTP = "http://localhost:4318/v1/logs"   # Edge Agent OTLP HTTP
-EDGE_HTTP_JSON = "http://localhost:4317"            # Edge Agent OTLP gRPC (for telemetrygen)
-AGGREGATOR_HTTP = "http://localhost:8687"           # Vector Aggregator HTTP JSON (bypass edge)
+EDGE_OTLP_HTTP = "http://localhost:4318/v1/logs"
+EDGE_HTTP_JSON = "http://localhost:4317"
+AGGREGATOR_HTTP = "http://localhost:8687"
 CLICKHOUSE_URL = "http://localhost:8123"
 PORTAL_URL = "http://localhost:7000"
 
@@ -39,8 +46,9 @@ SERVICES = [
     "auth-service", "search-service",
 ]
 
-SEVERITIES = ["INFO", "INFO", "INFO", "WARN", "ERROR", "CRITICAL"]
-SEVERITY_WEIGHTS = [30, 30, 30, 15, 8, 2]
+# Fixed redundancy and matched to standard telemetry severity levels
+SEVERITIES = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"]
+SEVERITY_WEIGHTS = [10, 20, 40, 15, 10, 5]
 
 SEVERITY_NUMBERS = {
     "TRACE": 1, "DEBUG": 5, "INFO": 9, "WARN": 13,
@@ -49,7 +57,6 @@ SEVERITY_NUMBERS = {
 
 ENVIRONMENTS = ["production", "staging", "development"]
 SERVICE_VERSIONS = ["v1.0.0", "v2.3.1", "v3.0.0-rc1"]
-
 TENANTS = ["team-alice", "team-bob", "team-charlie", "team-delta", "team-echo"]
 
 LOG_TEMPLATES = [
@@ -74,7 +81,7 @@ LOG_TEMPLATES = [
 ]
 
 
-def generate_event(tenant_id=None):
+def generate_event(tenant_id: Optional[str] = None) -> Dict[str, Any]:
     """Generate a single telemetry event matching the IDOP Universal Schema."""
     service = random.choice(SERVICES)
     severity = random.choices(SEVERITIES, weights=SEVERITY_WEIGHTS, k=1)[0]
@@ -109,6 +116,7 @@ def generate_event(tenant_id=None):
             if token.endswith("Exception") or token.endswith("Error"):
                 error_class = token.rstrip(":,.")
                 break
+    
     if not error_class and severity in ("ERROR", "CRITICAL"):
         error_class = random.choice(["TimeoutError", "ConnectionError", "RuntimeError", ""])
 
@@ -125,6 +133,7 @@ def generate_event(tenant_id=None):
         "service_name": service,
         "service_version": random.choice(SERVICE_VERSIONS),
         "tenant_id": tenant_id or random.choice(TENANTS),
+        
         # Tier 2: Classification
         "severity_text": severity,
         "severity_number": SEVERITY_NUMBERS.get(severity, 9),
@@ -132,14 +141,17 @@ def generate_event(tenant_id=None):
         "source_type": random.choice(["otel", "legacy"]),
         "signal_type": random.choice(["log", "trace"]),
         "status_code": status if "responded with" in body else 0,
+        
         # Tier 3: Content
         "body": body,
         "error_class": error_class,
+        
         # Tier 4: Operational Context
         "host_name": f"node-{random.randint(1, 10)}",
         "environment": random.choice(ENVIRONMENTS),
         "deployment_id": f"deploy-{uuid.uuid4().hex[:12]}",
         "duration_ms": round(random.uniform(0.5, 5000.0), 1) if random.random() > 0.2 else -1.0,
+        
         # Tier 5: Pipeline Metadata
         "pipeline_ts": str(now_ns + random.randint(100000, 1000000)),
         "pii_masked": False,
@@ -147,32 +159,23 @@ def generate_event(tenant_id=None):
     }
 
 
-def send_to_edge_http(events):
-    """Send events to the Edge Agent's HTTP JSON endpoint via the Aggregator's
-    HTTP source (port 8687). The edge agent forwards TCP to the aggregator,
-    but for maximum reliability we also support direct aggregator injection."""
-    import concurrent.futures
-
-    try:
-        import requests
-        from requests.adapters import HTTPAdapter
-    except ImportError:
-        print("  'requests' not installed. Run: pip install requests")
-        sys.exit(1)
-
-    session = requests.Session()
-    adapter = HTTPAdapter(pool_connections=20, pool_maxsize=20)
-    session.mount("http://", adapter)
-
+def send_to_edge_http(events: List[Dict[str, Any]]) -> int:
+    """Send events to the Aggregator HTTP JSON endpoint."""
     BATCH_SIZE = 50
     CONCURRENCY = 8
     target = AGGREGATOR_HTTP
 
-    def _post_batch(batch):
+    session = requests.Session()
+    # Match pool size to concurrency to prevent thread starvation
+    adapter = HTTPAdapter(pool_connections=CONCURRENCY, pool_maxsize=CONCURRENCY)
+    session.mount("http://", adapter)
+
+    def _post_batch(batch: List[Dict[str, Any]]) -> int:
         try:
             resp = session.post(target, json=batch, timeout=10)
-            return len(batch) if resp.status_code < 300 else 0
-        except Exception:
+            resp.raise_for_status()
+            return len(batch)
+        except requests.RequestException:
             return 0
 
     batches = [events[i:i + BATCH_SIZE] for i in range(0, len(events), BATCH_SIZE)]
@@ -190,23 +193,17 @@ def send_to_edge_http(events):
     elapsed = time.perf_counter() - start
     rate = sent / elapsed if elapsed > 0 else 0
     print(f"  Done: {sent}/{len(events)} events in {elapsed:.1f}s ({rate:.0f} events/sec)")
+    
     session.close()
     return sent
 
 
-def verify_clickhouse(expected_count, timeout=30):
+def verify_clickhouse(expected_count: int, timeout: int = 30) -> bool:
     """Query ClickHouse to verify data arrived in the cold path table."""
-    try:
-        import requests
-    except ImportError:
-        print("  Skipping verification (requests not installed)")
-        return False
-
     print(f"\n  Waiting up to {timeout}s for data to appear in ClickHouse...")
-
     query = "SELECT count() as cnt FROM telemetry.telemetry_cold"
 
-    for i in range(timeout):
+    for _ in range(timeout):
         try:
             resp = requests.get(
                 CLICKHOUSE_URL,
@@ -216,6 +213,7 @@ def verify_clickhouse(expected_count, timeout=30):
             if resp.status_code == 200:
                 data = resp.json()
                 count = int(data["data"][0]["cnt"])
+                
                 if count > 0:
                     print(f"  ✓ ClickHouse has {count} rows in telemetry_cold")
 
@@ -236,7 +234,7 @@ def verify_clickhouse(expected_count, timeout=30):
                         for line in sample_resp.text.strip().split("\n"):
                             print(f"    {line}")
                     return True
-        except Exception:
+        except requests.RequestException:
             pass
         time.sleep(1)
 
@@ -244,22 +242,22 @@ def verify_clickhouse(expected_count, timeout=30):
     return False
 
 
-def verify_portal():
+def verify_portal() -> bool:
     """Check if the portal is accessible."""
     try:
-        import requests
         resp = requests.get(f"{PORTAL_URL}/health", timeout=3)
         if resp.status_code == 200:
             print(f"  ✓ Portal is up at {PORTAL_URL}")
             print(f"    Open {PORTAL_URL} in your browser to view the data!")
             return True
-    except Exception:
+    except requests.RequestException:
         pass
+    
     print(f"  ✗ Portal not reachable at {PORTAL_URL}")
     return False
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="IDOP End-to-End Data Generator — sends telemetry through Edge→Ingestion→Storage→Portal"
     )
@@ -275,14 +273,12 @@ def main():
 
     print("═══════════════════════════════════════════════════════════")
     print(" IDOP End-to-End Data Generator")
-    print("═══════════════════════════════════════════════════════════")
-    print()
+    print("═══════════════════════════════════════════════════════════\n")
 
     tenant_label = args.tenant or ("multi-tenant" if args.multi_tenant else "random")
     print(f"  Events:  {args.count}")
     print(f"  Tenants: {tenant_label}")
-    print(f"  Target:  Vector Aggregator HTTP ({AGGREGATOR_HTTP})")
-    print()
+    print(f"  Target:  Vector Aggregator HTTP ({AGGREGATOR_HTTP})\n")
 
     # Generate events
     print("Step 1: Generating events...")
@@ -295,8 +291,8 @@ def main():
         else:
             tid = None
         events.append(generate_event(tenant_id=tid))
-    print(f"  Generated {len(events)} events")
-    print()
+        
+    print(f"  Generated {len(events)} events\n")
 
     # Send through pipeline
     print("Step 2: Sending to pipeline...")
@@ -306,31 +302,26 @@ def main():
     if args.skip_verify:
         print("Step 3: Skipped verification (--skip-verify)")
     else:
-        # Verify in ClickHouse
         print("Step 3: Verifying data in ClickHouse...")
         verify_clickhouse(sent)
         print()
 
-        # Verify portal
         print("Step 4: Checking Portal...")
         verify_portal()
 
-    print()
-    print("═══════════════════════════════════════════════════════════")
+    print("\n═══════════════════════════════════════════════════════════")
     print(" Pipeline Summary")
     print("═══════════════════════════════════════════════════════════")
     print(f"  Events generated:  {len(events)}")
     print(f"  Events sent:       {sent}")
     print(f"  Pipeline path:     Aggregator HTTP → Validate → Feature Extract")
-    print(f"                     → Tail Sample → Route → Redpanda → ClickHouse")
-    print()
+    print(f"                     → Tail Sample → Route → Redpanda → ClickHouse\n")
     print("  View your data:")
     print(f"    Portal:       {PORTAL_URL}")
     print(f"    Grafana:      http://localhost:3000")
     print(f"    Redpanda UI:  http://localhost:8080")
     print(f"    ClickHouse:   {CLICKHOUSE_URL}")
     print("═══════════════════════════════════════════════════════════")
-
 
 if __name__ == "__main__":
     main()

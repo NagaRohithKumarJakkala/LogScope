@@ -1,0 +1,12 @@
+project: routing
+
+sources:
+  - type: otel
+
+routes:
+  - name: errors
+    condition: '.severity_text == "ERROR"'
+
+sinks:
+  - endpoint: http://localhost:4318
+    route: errors

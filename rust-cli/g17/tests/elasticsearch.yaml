@@ -1,0 +1,41 @@
+project: elasticsearch-integration
+
+sources:
+  - type: elasticsearch
+    host: "elasticsearch"
+    port: 9200
+    index: "logs-*"
+    auth:
+      username: "elastic"
+      password: "${ES_PASSWORD}"
+
+transforms:
+  pii_masking: true
+
+routes:
+  - name: critical
+    condition: '.level == "CRITICAL" || .level == "ERROR"'
+  - name: info
+    condition: '.level == "INFO"'
+
+sinks:
+  - endpoint: http://otel-collector:4318
+    protocol: http
+    route: critical
+    priority: 1
+
+  - endpoint: http://datadog:3100
+    protocol: datadog
+    route: info
+    priority: 2
+
+resources:
+  cpus: "3.0"
+  memory: "2G"
+
+buffer:
+  max_size_mb: 800
+  max_events: 200
+  timeout_secs: 10
+  retry_attempts: 20
+  retry_backoff_secs: 3

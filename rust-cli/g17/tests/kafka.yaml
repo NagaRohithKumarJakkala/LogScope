@@ -1,0 +1,41 @@
+project: kafka-integration
+
+sources:
+  - type: kafka
+    brokers:
+      - "kafka:9092"
+    topics:
+      - "application-logs"
+      - "system-logs"
+    group_id: "g17-kafka-consumer"
+
+transforms:
+  pii_masking: true
+
+routes:
+  - name: errors
+    condition: '.severity_text == "ERROR"'
+  - name: warnings
+    condition: '.severity_text == "WARN"'
+
+sinks:
+  - endpoint: http://otel-collector:4318
+    protocol: http
+    route: errors
+    priority: 1
+
+  - endpoint: http://loki:3100
+    protocol: loki
+    route: warnings
+    priority: 2
+
+resources:
+  cpus: "2.0"
+  memory: "1G"
+
+buffer:
+  max_size_mb: 500
+  max_events: 100
+  timeout_secs: 5
+  retry_attempts: 15
+  retry_backoff_secs: 2

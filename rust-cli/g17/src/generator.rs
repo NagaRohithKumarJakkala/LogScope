@@ -1,0 +1,961 @@
+use crate::config::{Config, Source};
+use std::collections::BTreeSet;
+use std::fs;
+
+//////////////////////////////////////////////////////////
+// 🔐 COMPREHENSIVE PII MASKING VRL
+// Compliant with: DPDPA 2023 (India), RBI Guidelines, PCI DSS
+//////////////////////////////////////////////////////////
+
+fn build_pii_vrl() -> String {
+    r#"
+body_str = to_string!(.body)
+
+# ==========================================================================
+# SECTION 1: IDENTITY NUMBERS
+# ==========================================================================
+
+# Aadhaar: 12-digit number starting with 2-9
+if match(body_str, r'\d{4}') {
+  body_str = replace(body_str, r'\b[2-9]\d{11}\b', "[REDACTED_AADHAAR]")
+}
+
+# PAN Card: Format ABCDE1234F (5 letters, 4 digits, 1 letter)
+if match(body_str, r'[A-Z]{5}') {
+  body_str = replace(body_str, r'\b[A-Z]{5}[0-9]{4}[A-Z]\b', "[REDACTED_PAN]")
+}
+
+# Passport: Indian format A1234567 (1 letter + 7 digits)
+if match(body_str, r'[A-Z]\d{7}') {
+  body_str = replace(body_str, r'\b[A-Z]\d{7}\b', "[REDACTED_PASSPORT]")
+}
+
+# Voter ID: Format ABC1234567 (3 letters + 7 digits)
+if match(body_str, r'[A-Z]{3}\d{7}') {
+  body_str = replace(body_str, r'\b[A-Z]{3}[0-9]{7}\b', "[REDACTED_VOTER_ID]")
+}
+
+# ==========================================================================
+# SECTION 2: CONTACT DETAILS
+# ==========================================================================
+
+# Email addresses + UPI IDs
+if contains(body_str, "@") {
+  body_str = replace(body_str, r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', "[REDACTED_EMAIL]")
+  body_str = replace(body_str, r'[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}', "[REDACTED_UPI]")
+}
+
+# Indian phone numbers
+if match(body_str, r'\d{10}') {
+  body_str = replace(body_str, r'(\+91[\s\-]?)?[6-9]\d{9}\b', "[REDACTED_PHONE]")
+}
+
+# Physical addresses
+if match(body_str, r'(?i)(flat|house|door|plot|no\.|#)\s*\d') {
+  body_str = replace(body_str, r'(?i)(flat|house|door|plot|no\.|#)\s*[\w\-/]+[,\s]+[\w\s]+', "[REDACTED_ADDRESS]")
+}
+
+# ==========================================================================
+# SECTION 3: FINANCIAL DATA (RBI Guidelines)
+# ==========================================================================
+
+if match(body_str, r'(?i)(card|cvv|cvc|account|acc|bank|otp|pin|/)') || match(body_str, r'\d{4}') {
+    # Credit/Debit card numbers
+    if match(body_str, r'\d{13}') {
+      body_str = replace(body_str, r'\b(?:\d[ \-]*?){13,16}\b', "[REDACTED_CC]")
+    }
+
+    # CVV
+    if match(body_str, r'(?i)(cvv|cvc)') {
+      body_str = replace(body_str, r'(?i)(cvv|cvc)\s*[=:]\s*\d{3,4}', "[REDACTED_CVV]")
+    }
+
+    # Expiry date
+    if contains(body_str, "/") {
+      body_str = replace(body_str, r'\b(0[1-9]|1[0-2])\/([0-9]{2}|[0-9]{4})\b', "[REDACTED_EXPIRY]")
+    }
+
+    # Bank account numbers
+    if match(body_str, r'(?i)(account|acc|bank)') {
+      body_str = replace(body_str, r'(?i)(account|acc)\s*(no\.?|number|#)?\s*[=:]?\s*(\d{9,18})', "[REDACTED_ACCOUNT_NO]")
+    }
+
+    # OTP + PIN
+    if match(body_str, r'(?i)\b(otp|pin)\b') {
+      body_str = replace(body_str, r'(?i)(otp|one.?time.?pass(word)?)\s*[=:]\s*\d{4,6}', "[REDACTED_OTP]")
+      body_str = replace(body_str, r'(?i)(pin|atm.?pin)\s*[=:]\s*\d{4,6}', "[REDACTED_PIN]")
+    }
+}
+
+# ==========================================================================
+# SECTION 4: AUTHENTICATION & TOKENS
+# ==========================================================================
+
+# Passwords
+if match(body_str, r'(?i)password') {
+  body_str = replace(body_str, r'(?i)(password|passwd|pwd)\s*[=:]\s*\S+', "[REDACTED_PASSWORD]")
+}
+
+# JWT + Bearer tokens
+if contains(body_str, "eyJ") || match(body_str, r'(?i)bearer') {
+  body_str = replace(body_str, r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+', "[REDACTED_JWT]")
+  body_str = replace(body_str, r'(?i)bearer\s+[A-Za-z0-9\-_\.]+', "[REDACTED_BEARER]")
+}
+
+# API keys + secrets
+if match(body_str, r'(?i)(api.?key|secret|token)') {
+  body_str = replace(body_str, r'(?i)(api.?key|secret|token)\s*[=:]\s*[A-Za-z0-9\-_]{16,}', "[REDACTED_API_KEY]")
+}
+
+# OAuth codes
+if match(body_str, r'(?i)(code|auth.?code)') {
+  body_str = replace(body_str, r'(?i)(code|auth.?code)\s*[=:]\s*[A-Za-z0-9\-_\.]{8,}', "[REDACTED_AUTH_CODE]")
+}
+
+# Push tokens
+if match(body_str, r'(?i)(fcm|apns|device.?token|push.?token)') {
+  body_str = replace(body_str, r'(?i)(fcm|apns|device.?token|push.?token)\s*[=:]\s*[A-Za-z0-9\-_:]{64,}', "[REDACTED_PUSH_TOKEN]")
+}
+
+# URL parameters
+if contains(body_str, "?") {
+  body_str = replace(body_str, r'([?&](token|api_key|password|secret|auth|key|otp|pin)\s*=\s*)[^\s&"]+', "\\1[REDACTED_PARAM]")
+}
+
+# Authorization header
+if match(body_str, r'(?i)authorization') {
+  body_str = replace(body_str, r'(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9\-_\.]+', "[REDACTED_AUTH_HEADER]")
+}
+
+# ==========================================================================
+# SECTION 5: STRUCTURED FIELD MASKING
+# ==========================================================================
+
+if exists(.user_email) { .user_email = "[REDACTED_EMAIL]" }
+if exists(.email)      { .email      = "[REDACTED_EMAIL]" }
+if exists(.phone)      { .phone      = "[REDACTED_PHONE]" }
+if exists(.mobile)     { .mobile     = "[REDACTED_PHONE]" }
+if exists(.aadhaar)    { .aadhaar    = "[REDACTED_AADHAAR]" }
+if exists(.pan)        { .pan        = "[REDACTED_PAN]" }
+if exists(.password)   { .password   = "[REDACTED_PASSWORD]" }
+if exists(.token)      { .token      = "[REDACTED_API_KEY]" }
+if exists(.upi_id)     { .upi_id     = "[REDACTED_UPI]" }
+if exists(.card_no)    { .card_no    = "[REDACTED_CC]" }
+if exists(.cvv)        { .cvv        = "[REDACTED_CVV]" }
+if exists(.otp)        { .otp        = "[REDACTED_OTP]" }
+if exists(.session_id) { .session_id = "[REDACTED_SESSION]" }
+
+# ==========================================================================
+# SECTION 6: NETWORK DATA
+# ==========================================================================
+
+# IP addresses
+if match(body_str, r'\b\d{1,3}(\.\d{1,3}){3}\b') {
+  body_str = replace(body_str, r'\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b', "\\1.XXX.XXX")
+}
+
+# MAC addresses
+if match(body_str, r'(?i)\b[0-9A-F]{2}(:[0-9A-F]{2}){5}\b') {
+  body_str = replace(body_str, r'(?i)\b[0-9A-F]{2}(:[0-9A-F]{2}){5}\b', "[REDACTED_MAC]")
+}
+
+# Device IDs
+if match(body_str, r'(?i)(device_id|device|uuid)') {
+  body_str = replace(body_str, r'(?i)(device_id|device|uuid)\s*[=:]\s*[A-Za-z0-9\-_]{6,}', "[REDACTED_DEVICE_ID]")
+}
+
+.pii_masked = true
+.body = body_str
+"#.to_string()
+}
+
+//////////////////////////////////////////////////////////
+// COMPREHENSIVE T0 FILTER (OTEL)
+//////////////////////////////////////////////////////////
+
+fn build_t0_filter_otel_vrl() -> String {
+    r#"
+# Normalize body first (OTEL can carry message in different fields)
+body_content = to_string(.body) ?? to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? "unknown"
+if body_content == "" {
+    body_content = "unknown"
+}
+.body = body_content
+
+# Normalize timestamp if missing
+if !exists(.timestamp) || is_null(.timestamp) {
+    if exists(.observed_timestamp) && !is_null(.observed_timestamp) {
+        .timestamp = to_string(.observed_timestamp) ?? to_string(to_unix_timestamp(now(), unit: "nanoseconds"))
+    } else {
+        .timestamp = to_string(to_unix_timestamp(now(), unit: "nanoseconds"))
+    }
+}
+
+# Drop DEBUG-level events only when provided
+severity = upcase(to_string(.severity_text) ?? to_string(.level) ?? "INFO")
+if severity == "DEBUG" {
+    abort
+}
+
+.source_type = "otel"
+.category    = "otel-application"
+
+if exists(.trace_id) && to_string!(.trace_id) != "" {
+  .signal_type = "trace"
+} else {
+  .signal_type = "log"
+}
+"#.to_string()
+}
+
+//////////////////////////////////////////////////////////
+// COMPREHENSIVE T0 FILTER (LEGACY)
+//////////////////////////////////////////////////////////
+
+fn build_t0_filter_legacy_vrl() -> String {
+    r#"
+# Broaden the body check using to_string()
+body_content = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? ""
+if body_content == "" {
+    # If there's no body, check if there are other fields
+    if length(.) == 0 {
+       abort
+    }
+}
+
+# Only drop DEBUG if a level is explicitly provided
+if exists(.level) {
+  if upcase(to_string!(.level)) == "DEBUG" {
+    abort
+  }
+}
+
+# Apply standard categorization
+.source_type  = "legacy"
+.category     = "legacy-application"
+.signal_type  = "log"
+
+# Safely map service if it exists
+if exists(.service) {
+  .service_name = to_string!(.service)
+}
+"#.to_string()
+}
+
+//////////////////////////////////////////////////////////
+// COMPREHENSIVE T1 NORMALIZATION (5-Tier)
+//////////////////////////////////////////////////////////
+
+fn build_t1_normalize_vrl() -> String {
+    r#"
+# ---------------------------------------------------------------------------
+# Tier 1: Identity & Correlation
+# ---------------------------------------------------------------------------
+# Timestamp resolution
+ts = now()
+if exists(.timestamp) && !is_null(.timestamp) {
+    raw_ts = to_string!(.timestamp)
+    parsed_ts = parse_timestamp(raw_ts, "%+") ?? 
+         parse_timestamp(raw_ts, "%d/%b/%Y:%H:%M:%S %z") ?? 
+         parse_timestamp(raw_ts, "%b %d %H:%M:%S") ??
+         parse_timestamp(raw_ts, "%Y-%m-%d %H:%M:%S") ?? null
+    if !is_null(parsed_ts) {
+        ts = parsed_ts
+    }
+}
+.timestamp = to_string(to_unix_timestamp(ts, unit: "nanoseconds") ?? 0)
+
+# Trace & Span IDs
+if !exists(.trace_id) || is_null(.trace_id) || to_string!(.trace_id) == "" {
+    .trace_id = "none"
+} else {
+    .trace_id = to_string!(.trace_id)
+}
+
+if !exists(.span_id) || is_null(.span_id) || to_string!(.span_id) == "" {
+    .span_id = "none"
+} else {
+    .span_id = to_string!(.span_id)
+}
+
+if !exists(.parent_span_id) || is_null(.parent_span_id) || to_string!(.parent_span_id) == "" {
+    .parent_span_id = "none"
+} else {
+    .parent_span_id = to_string!(.parent_span_id)
+}
+
+# Service details
+if !exists(.service_name) || is_null(.service_name) {
+    if exists(.resource.service_name) && !is_null(.resource.service_name) {
+        .service_name = to_string!(.resource.service_name)
+    } else if exists(.service) && !is_null(.service) {
+        .service_name = to_string!(.service)
+    } else {
+        .service_name = "unknown"
+    }
+} else {
+    .service_name = to_string!(.service_name)
+}
+
+if !exists(.service_version) || is_null(.service_version) {
+    .service_version = "unknown"
+} else {
+    .service_version = to_string!(.service_version)
+}
+
+# ---------------------------------------------------------------------------
+# Tier 2: Classification
+# ---------------------------------------------------------------------------
+# Severity resolution
+if !exists(.severity_text) || is_null(.severity_text) {
+    if exists(.level) && !is_null(.level) {
+        .severity_text = upcase(to_string!(.level))
+    } else {
+        .severity_text = "INFO"
+    }
+} else {
+    .severity_text = upcase(to_string!(.severity_text))
+}
+
+if !exists(.severity_number) || is_null(.severity_number) {
+    if .severity_text == "TRACE" {
+        .severity_number = 1
+    } else if .severity_text == "DEBUG" {
+        .severity_number = 5
+    } else if .severity_text == "INFO" {
+        .severity_number = 9
+    } else if .severity_text == "WARN" || .severity_text == "WARNING" {
+        .severity_number = 13
+    } else if .severity_text == "ERROR" {
+        .severity_number = 17
+    } else if .severity_text == "FATAL" {
+        .severity_number = 21
+    } else {
+        .severity_number = 9
+    }
+} else {
+    .severity_number = to_int!(.severity_number)
+}
+
+if !exists(.status_code) || is_null(.status_code) {
+    .status_code = 0
+} else {
+    str_val = to_string(.status_code) ?? ""
+    if match(str_val, r'^\d+') {
+        matched = parse_regex!(str_val, r'^(?P<code>\d+)')
+        .status_code = to_int!(matched.code)
+    } else {
+        .status_code = to_int(.status_code) ?? 0
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Tier 3: Content
+# ---------------------------------------------------------------------------
+if !exists(.body) || is_null(.body) {
+    if exists(.message) && !is_null(.message) {
+        .body = to_string!(.message)
+    } else if exists(.msg) && !is_null(.msg) {
+        .body = to_string!(.msg)
+    } else if exists(.log) && !is_null(.log) {
+        .body = to_string!(.log)
+    } else if exists(.text) && !is_null(.text) {
+        .body = to_string!(.text)
+    } else {
+        .body = "unknown"
+    }
+} else {
+    .body = to_string!(.body)
+}
+
+if !exists(.error_class) || is_null(.error_class) {
+    .error_class = ""
+} else {
+    .error_class = to_string!(.error_class)
+}
+
+# ---------------------------------------------------------------------------
+# Tier 4: Operational Context
+# ---------------------------------------------------------------------------
+if !exists(.host_name) || is_null(.host_name) {
+    .host_name = "unknown"
+} else {
+    .host_name = to_string!(.host_name)
+}
+
+if !exists(.environment) || is_null(.environment) {
+    .environment = "unknown"
+} else {
+    .environment = to_string!(.environment)
+}
+
+if !exists(.deployment_id) || is_null(.deployment_id) {
+    .deployment_id = "unknown"
+} else {
+    .deployment_id = to_string!(.deployment_id)
+}
+
+if !exists(.duration_ms) || is_null(.duration_ms) {
+    .duration_ms = -1.0
+} else {
+    .duration_ms = to_float(.duration_ms) ?? -1.0
+}
+
+# ---------------------------------------------------------------------------
+# Tier 5: Pipeline Metadata
+# ---------------------------------------------------------------------------
+.pipeline_ts = to_string(to_unix_timestamp(now(), unit: "nanoseconds"))
+.pii_masked = false
+
+# Cleanup
+del(.resource)
+del(.service)
+del(.level)
+del(.message)
+del(.msg)
+del(.log)
+del(.text)
+"#.to_string()
+}
+
+//////////////////////////////////////////////////////////
+// VECTOR CONFIG GENERATION
+//////////////////////////////////////////////////////////
+
+pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
+    let mut out = String::new();
+
+    // Get buffer/batch settings with defaults
+    let max_size = cfg.buffer.as_ref()
+        .and_then(|b| b.max_size_mb)
+        .unwrap_or(256) as u64 * 1024 * 1024;
+    let max_size = std::cmp::max(max_size, 268_435_488);
+    
+    let max_events = cfg.buffer.as_ref()
+        .and_then(|b| b.max_events)
+        .unwrap_or(50);
+    
+    let timeout_secs = cfg.buffer.as_ref()
+        .and_then(|b| b.timeout_secs)
+        .unwrap_or(1);
+    
+    let retry_attempts = cfg.buffer.as_ref()
+        .and_then(|b| b.retry_attempts)
+        .unwrap_or(10);
+    
+    let retry_backoff = cfg.buffer.as_ref()
+        .and_then(|b| b.retry_backoff_secs)
+        .unwrap_or(1);
+
+    out.push_str("# =============================================================================\n");
+    out.push_str("# Vector Edge Agent - Auto-generated by g17\n");
+    out.push_str("# Sprint 1: Data Acquiring Layer\n");
+    out.push_str("# =============================================================================\n\n");
+
+    ////////////////////////////////////////////////////////
+    // API CONFIGURATION
+    ////////////////////////////////////////////////////////
+    out.push_str("[api]\n");
+    out.push_str("enabled    = true\n");
+    out.push_str("address    = \"0.0.0.0:8686\"\n");
+    out.push_str("playground = false\n\n");
+
+    ////////////////////////////////////////////////////////
+    // SOURCES
+    ////////////////////////////////////////////////////////
+    out.push_str("# =============================================================================\n");
+    out.push_str("# SOURCES\n");
+    out.push_str("# =============================================================================\n\n");
+
+    use crate::plugins::{SourceContext, dispatch};
+
+    let mut ctx = SourceContext::new();
+
+    for source in &cfg.sources {
+        let plugin = dispatch(source);
+        plugin.generate(&mut ctx, source);
+    }
+
+    // merge generated sources
+    out.push_str(&ctx.sources);
+
+    // Internal metrics source
+    out.push_str("[sources.internal_metrics]\n");
+    out.push_str("type = \"internal_metrics\"\n\n");
+
+    // Always include a local HTTP source used by `g17 test` for smoke testing.
+    out.push_str("[sources.g17_test_http]\n");
+    out.push_str("type = \"http_server\"\n");
+    out.push_str("address = \"0.0.0.0:9000\"\n");
+    out.push_str("decoding.codec = \"json\"\n\n");
+
+    ctx.legacy_inputs.push("g17_test_http");
+
+    // replace old variables
+    let legacy_inputs = ctx.legacy_inputs;
+
+    ////////////////////////////////////////////////////////
+    // T0 FILTER
+    ////////////////////////////////////////////////////////
+    out.push_str("# =============================================================================\n");
+    out.push_str("# TRANSFORMS\n");
+    out.push_str("# =============================================================================\n\n");
+
+    let mut t0_outputs: Vec<&str> = Vec::new();
+
+    if !ctx.otel_inputs.is_empty() {
+        t0_outputs.push("t0_filter_otel");
+
+        // Add OTLP metrics stream as consumed (not normalized) to avoid
+        // "Source \"otlp.metrics\" has no consumers" warnings.
+        out.push_str(
+            "[sinks.otlp_metrics_console]\n\
+             type = \"console\"\n\
+             inputs = [\"otlp.metrics\"]\n\
+             encoding.codec = \"json\"\n\n"
+        );
+
+        out.push_str(
+            "[sinks.otlp_traces_console]\n\
+             type = \"console\"\n\
+             inputs = [\"otlp.traces\"]\n\
+             encoding.codec = \"json\"\n\n"
+        );
+
+        let inputs = ctx
+            .otel_inputs
+            .iter()
+            .map(|s| format!("\"{}\"", s))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let vrl = build_t0_filter_otel_vrl();
+        out.push_str(&format!(
+            "[transforms.t0_filter_otel]\n\
+             type = \"remap\"\n\
+             inputs = [{}]\n\
+             drop_on_abort = true\n\
+             reroute_dropped = false\n\
+             source = '''{}\n'''\n\n",
+            inputs, vrl
+        ));
+    }
+
+    if !legacy_inputs.is_empty() {
+        t0_outputs.push("t0_filter_legacy");
+
+        let inputs = legacy_inputs
+            .iter()
+            .map(|s| format!("\"{}\"", s))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let vrl = build_t0_filter_legacy_vrl();
+        out.push_str(&format!(
+            "[transforms.t0_filter_legacy]\n\
+             type = \"remap\"\n\
+             inputs = [{}]\n\
+             drop_on_abort = true\n\
+             reroute_dropped = false\n\
+             source = '''{}\n'''\n\n",
+            inputs, vrl
+        ));
+    }
+
+    ////////////////////////////////////////////////////////
+    // T1 NORMALIZE
+    ////////////////////////////////////////////////////////
+    let t1_inputs = t0_outputs
+        .iter()
+        .map(|s| format!("\"{}\"", s))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let vrl = build_t1_normalize_vrl();
+    out.push_str(&format!(
+        "[transforms.t1_normalize]\n\
+         type = \"remap\"\n\
+         inputs = [{}]\n\
+         source = '''{}\n'''\n\n",
+        t1_inputs, vrl
+    ));
+
+    ////////////////////////////////////////////////////////
+    // T2 PII MASKING
+    ////////////////////////////////////////////////////////
+
+    out.push_str(&ctx.transforms);
+
+    // THEN compute last stage
+    let mut last_stage = "t1_normalize";
+
+    if let Some(t) = ctx.last_transform {
+        last_stage = t;
+    }
+
+    if let Some(transforms) = &cfg.transforms {
+        if transforms.pii_masking {
+            let pii_vrl = build_pii_vrl();
+
+            out.push_str(&format!(
+                "[transforms.t2_masking]\n\
+                 type = \"remap\"\n\
+                 inputs = [\"{}\"]\n\
+                 source = '''{}\n'''\n\n",
+                last_stage, pii_vrl
+            ));
+
+            last_stage = "t2_masking";
+        }
+    }
+
+    ////////////////////////////////////////////////////////
+    // DYNAMIC ROUTING
+    ////////////////////////////////////////////////////////
+
+    let mut route_outputs = Vec::new();
+
+    if let Some(routes) = &cfg.routes {
+        out.push_str(&format!(
+            "[transforms.router]\n\
+             type = \"route\"\n\
+             inputs = [\"{}\"]\n\n",
+            last_stage
+        ));
+
+        for route in routes {
+            out.push_str(&format!(
+                "[transforms.router.route.{}]\n\
+                 type = \"vrl\"\n\
+                 source = '''\n\
+                 {}\n\
+                 '''\n\n",
+                route.name, route.condition
+            ));
+
+            route_outputs.push(route.name.clone());
+        }
+    }
+
+    ////////////////////////////////////////////////////////
+    // SINKS
+    ////////////////////////////////////////////////////////
+    out.push_str("# =============================================================================\n");
+    out.push_str("# SINKS\n");
+    out.push_str("# =============================================================================\n\n");
+
+    let mut sinks = cfg.sinks.clone();
+    sinks.sort_by_key(|s| s.priority.unwrap_or(100));
+    
+    for (i, sink) in sinks.iter().enumerate() {
+        let protocol = sink.protocol.as_deref().unwrap_or("http");
+
+        // default input is last_stage
+        let mut input_stage = last_stage.to_string();
+
+        // if routing exists
+        if let Some(route_name) = &sink.route {
+            input_stage = format!("router.{}", route_name);
+        }
+
+        ////////////////////////////////////////////////////////
+        // PER-SINK FILTER
+        ////////////////////////////////////////////////////////
+        if let Some(filter_expr) = &sink.filter {
+            let filter_name = format!("filter_{}", i);
+
+            out.push_str(&format!(
+                "[transforms.{}]\n\
+                 type = \"remap\"\n\
+                 inputs = [\"{}\"]\n\
+                 source = '''\n\
+                 if !({}) {{\n\
+                   abort\n\
+                 }}\n\
+                 '''\n\n",
+                filter_name, input_stage, filter_expr
+            ));
+
+            input_stage = filter_name;
+        }
+
+        ////////////////////////////////////////////////////////
+        // SINK
+        ////////////////////////////////////////////////////////
+
+        match protocol {
+            "http" => {
+                out.push_str(&format!(
+                    "[sinks.http_{}]\n\
+                     type = \"http\"\n\
+                     inputs = [\"{}\"]\n\
+                     uri = \"{}\"\n\
+                     method = \"post\"\n\
+                     encoding.codec = \"json\"\n\n",
+                    i, input_stage, sink.endpoint
+                ));
+
+                // TLS configuration
+                if let Some(tls_config) = &sink.tls {
+                    if tls_config.enabled.unwrap_or(false) {
+                        out.push_str(&format!("[sinks.http_{}.tls]\n", i));
+                        out.push_str(&format!(
+                            "enabled = true\n"
+                        ));
+                        
+                        if let Some(verify) = tls_config.verify_certificate {
+                            out.push_str(&format!("verify_certificate = {}\n", verify));
+                        }
+                        
+                        if let Some(ca_file) = &tls_config.ca_file {
+                            out.push_str(&format!("ca_file = \"{}\"\n", ca_file));
+                        }
+                        
+                        if let Some(crt_file) = &tls_config.crt_file {
+                            out.push_str(&format!("crt_file = \"{}\"\n", crt_file));
+                        }
+                        
+                        if let Some(key_file) = &tls_config.key_file {
+                            out.push_str(&format!("key_file = \"{}\"\n", key_file));
+                        }
+                        
+                        if let Some(key_pass) = &tls_config.key_pass {
+                            out.push_str(&format!("key_pass = \"{}\"\n", key_pass));
+                        }
+                        
+                        out.push_str("\n");
+                    }
+                }
+
+                // Buffer configuration
+                out.push_str(&format!(
+                    "[sinks.http_{}.buffer]\n\
+                     type = \"disk\"\n\
+                     max_size = {}\n\
+                     when_full = \"block\"\n\n",
+                    i, max_size
+                ));
+
+                // Batch configuration
+                out.push_str(&format!(
+                    "[sinks.http_{}.batch]\n\
+                     max_events = {}\n\
+                     timeout_secs = {}\n\n",
+                    i, max_events, timeout_secs
+                ));
+
+                // Request configuration
+                out.push_str(&format!(
+                    "[sinks.http_{}.request]\n\
+                     in_flight_limit = 5\n\
+                     retry_attempts = {}\n\
+                     retry_initial_backoff_secs = {}\n\
+                     retry_max_duration_secs = 60\n\
+                     timeout_secs = 3\n\n",
+                    i, retry_attempts, retry_backoff
+                ));
+            }
+
+            "loki" => {
+                out.push_str(&format!(
+                    "[sinks.loki_{}]\n\
+                     type = \"loki\"\n\
+                     inputs = [\"{}\"]\n\
+                     endpoint = \"{}\"\n\
+                     encoding.codec = \"json\"\n\n",
+                    i, input_stage, sink.endpoint
+                ));
+
+                // TLS configuration
+                if let Some(tls_config) = &sink.tls {
+                    if tls_config.enabled.unwrap_or(false) {
+                        out.push_str(&format!("[sinks.loki_{}.tls]\n", i));
+                        out.push_str(&format!(
+                            "enabled = true\n"
+                        ));
+                        
+                        if let Some(verify) = tls_config.verify_certificate {
+                            out.push_str(&format!("verify_certificate = {}\n", verify));
+                        }
+                        
+                        if let Some(ca_file) = &tls_config.ca_file {
+                            out.push_str(&format!("ca_file = \"{}\"\n", ca_file));
+                        }
+                        
+                        if let Some(crt_file) = &tls_config.crt_file {
+                            out.push_str(&format!("crt_file = \"{}\"\n", crt_file));
+                        }
+                        
+                        if let Some(key_file) = &tls_config.key_file {
+                            out.push_str(&format!("key_file = \"{}\"\n", key_file));
+                        }
+                        
+                        if let Some(key_pass) = &tls_config.key_pass {
+                            out.push_str(&format!("key_pass = \"{}\"\n", key_pass));
+                        }
+                        
+                        out.push_str("\n");
+                    }
+                }
+
+                // Buffer configuration
+                out.push_str(&format!(
+                    "[sinks.loki_{}.buffer]\n\
+                     type = \"disk\"\n\
+                     max_size = {}\n\
+                     when_full = \"block\"\n\n",
+                    i, max_size
+                ));
+
+                // Batch configuration
+                out.push_str(&format!(
+                    "[sinks.loki_{}.batch]\n\
+                     max_events = {}\n\
+                     timeout_secs = {}\n\n",
+                    i, max_events, timeout_secs
+                ));
+            }
+
+            _ => {
+                eprintln!("Unknown sink protocol: {}", protocol);
+            }
+        }
+    }
+
+    // Add console debug sink
+    out.push_str(&format!(
+        "[sinks.console_debug]\n\
+         type = \"console\"\n\
+         inputs = [\"{}\"]\n\
+         encoding.codec = \"json\"\n\n",
+        last_stage
+    ));
+
+    // Add prometheus metrics sink
+    out.push_str(
+        "[sinks.prometheus]\n\
+         type = \"prometheus_exporter\"\n\
+         inputs = [\"internal_metrics\"]\n\
+         address = \"0.0.0.0:9598\"\n"
+    );
+
+    fs::write("vector.toml", out)?;
+    Ok(())
+}
+
+//////////////////////////////////////////////////////////
+// 🐳 DOCKER COMPOSE
+//////////////////////////////////////////////////////////
+
+pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
+    let mut ports = BTreeSet::new();
+
+    ports.insert("\"8686:8686\"".to_string());
+    // Always expose test HTTP ingress used by `g17 test`.
+    ports.insert("\"9000:9000\"".to_string());
+
+    for source in &cfg.sources {
+        match source {
+            Source::OTel {
+                grpc_port,
+                http_port,
+            } => {
+                if let Some(port) = grpc_port {
+                    ports.insert(format!("\"{}:{}\"", port, port));
+                }
+                if let Some(port) = http_port {
+                    ports.insert(format!("\"{}:{}\"", port, port));
+                }
+            }
+            Source::Syslog { port } => {
+                ports.insert(format!("\"{}:{}\"", port, port));
+            }
+            _ => {}
+        }
+    }
+
+    let ports_yaml = ports
+        .iter()
+        .map(|p| format!("          - {}", p))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // Get resource limits with defaults
+    let cpus = cfg.resources.as_ref()
+        .and_then(|r| r.cpus.as_ref())
+        .map(|s| s.as_str())
+        .unwrap_or("2.0");
+    
+    let memory = cfg.resources.as_ref()
+        .and_then(|r| r.memory.as_ref())
+        .map(|s| s.as_str())
+        .unwrap_or("512M");
+
+        let content = format!(
+                r#"
+services:
+    vector:
+        image: timberio/vector:latest-alpine
+        volumes:
+            - ./vector.toml:/etc/vector/vector.toml:ro
+            - ./buffers:/var/lib/vector/buffer
+            - ./demo:/demo
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+        ports:
+{ports}
+        command:
+            - "--config"
+            - "/etc/vector/vector.toml"
+        deploy:
+            resources:
+                limits:
+                    cpus: "{cpus}"
+                    memory: {memory}
+        restart: unless-stopped
+        "#,
+                ports = ports_yaml,
+                cpus = cpus,
+                memory = memory
+        );
+
+    fs::write("docker-compose.yml", content)?;
+    Ok(())
+}
+
+//////////////////////////////////////////////////////////
+// 🌱 ENV FILE
+//////////////////////////////////////////////////////////
+
+pub fn generate_env(cfg: &Config) -> anyhow::Result<()> {
+    let mut env = String::new();
+
+    env.push_str("# Auto-generated by g17\n\n");
+
+    for source in &cfg.sources {
+        match source {
+            Source::OTel {
+                grpc_port,
+                http_port,
+            } => {
+                if let Some(p) = grpc_port {
+                    env.push_str(&format!("GRPC_PORT={}\n", p));
+                }
+                if let Some(p) = http_port {
+                    env.push_str(&format!("HTTP_PORT={}\n", p));
+                }
+            }
+            Source::Syslog { port } => {
+                env.push_str(&format!("SYSLOG_PORT={}\n", port));
+            }
+            _ => {}
+        }
+    }
+
+    for (i, sink) in cfg.sinks.iter().enumerate() {
+        env.push_str(&format!("SINK_{}={}\n", i, sink.endpoint));
+    }
+
+    fs::write(".env", env)?;
+    Ok(())
+}

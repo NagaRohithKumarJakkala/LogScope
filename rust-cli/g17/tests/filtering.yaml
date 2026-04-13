@@ -1,0 +1,8 @@
+project: filtering
+
+sources:
+  - type: otel
+
+sinks:
+  - endpoint: http://collector:4318
+    filter: '.service_name == "auth"'

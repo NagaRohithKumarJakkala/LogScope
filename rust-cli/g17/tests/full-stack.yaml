@@ -1,0 +1,81 @@
+project: full-stack-observability
+
+sources:
+  - type: otel
+    grpc_port: 4317
+    http_port: 4318
+  - type: kafka
+    brokers:
+      - "kafka:9092"
+    topics:
+      - "production-logs"
+      - "application-metrics"
+    group_id: "g17-production-consumer"
+  - type: elasticsearch
+    host: "elasticsearch"
+    port: 9200
+    index: "logs-production-*"
+  - type: postgres
+    path: "/var/log/postgresql/*.log"
+  - type: mysql
+    path: "/var/log/mysql/*.log"
+  - type: nginx
+    access_log: "/var/log/nginx/access.log"
+    error_log: "/var/log/nginx/error.log"
+  - type: mongodb
+    path: "/var/log/mongodb/mongod.log"
+  - type: redis
+    path: "/var/log/redis/redis-server.log"
+
+transforms:
+  pii_masking: true
+
+routes:
+  - name: critical-errors
+    condition: '.level == "CRITICAL" || (.level == "ERROR" && .source == "production")'
+  - name: database-logs
+    condition: '.source == "postgres" || .source == "mysql" || .source == "mongodb"'
+  - name: http-logs
+    condition: '.source == "nginx"'
+  - name: cache-logs
+    condition: '.source == "redis"'
+  - name: default
+    condition: 'true'
+
+sinks:
+  - endpoint: "https://api.datadoghq.com/api/v2/logs"
+    protocol: http
+    route: critical-errors
+    priority: 1
+    filter: '.level == "CRITICAL"'
+
+  - endpoint: http://loki:3100
+    protocol: loki
+    route: database-logs
+    priority: 2
+
+  - endpoint: http://prometheus:9090
+    protocol: prometheus
+    route: http-logs
+    priority: 3
+
+  - endpoint: http://redis-sink:6379
+    protocol: redis
+    route: cache-logs
+    priority: 4
+
+  - endpoint: http://elasticsearch-sink:9200
+    protocol: elasticsearch
+    route: default
+    priority: 5
+
+resources:
+  cpus: "8.0"
+  memory: "4G"
+
+buffer:
+  max_size_mb: 2000
+  max_events: 1000
+  timeout_secs: 30
+  retry_attempts: 50
+  retry_backoff_secs: 10

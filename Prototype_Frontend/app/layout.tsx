@@ -17,7 +17,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Obsidian Intelligence | Log Explorer',
+  title: 'LogScope',
   description: 'Advanced observability platform for log management, metrics, and traces',
   generator: 'v0.app',
   icons: {

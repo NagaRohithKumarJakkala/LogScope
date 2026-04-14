@@ -38,18 +38,30 @@ import { useTenant } from "@/lib/tenant-context"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
+const CHART_COLORS = {
+  primary: "var(--primary)",
+  secondary: "var(--secondary)",
+  destructive: "var(--destructive)",
+  warning: "var(--warning)",
+  grid: "var(--border)",
+  tooltipBg: "var(--surface-container-high)",
+  tooltipBorder: "var(--border)",
+  tooltipLabel: "var(--foreground)",
+  axis: "var(--muted-foreground)",
+} as const
+
 const TOOLTIP_STYLE = {
   contentStyle: {
-    backgroundColor: "#1c2028",
-    border: "1px solid #45484f",
+    backgroundColor: CHART_COLORS.tooltipBg,
+    border: `1px solid ${CHART_COLORS.tooltipBorder}`,
     borderRadius: "8px",
     fontSize: "12px",
   },
-  labelStyle: { color: "#ecedf6" },
+  labelStyle: { color: CHART_COLORS.tooltipLabel },
 }
 
 const AXIS_STYLE = {
-  stroke: "#a9abb3",
+  stroke: CHART_COLORS.axis,
   fontSize: 10,
   tickLine: false as const,
   axisLine: false as const,
@@ -229,15 +241,15 @@ export default function MetricsPage() {
                   <AreaChart data={cpuData}>
                     <defs>
                       <linearGradient id="cpuGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#ada3ff" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#ada3ff" stopOpacity={0} />
+                        <stop offset="5%" stopColor={CHART_COLORS.primary} stopOpacity={0.3} />
+                        <stop offset="95%" stopColor={CHART_COLORS.primary} stopOpacity={0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#22262f" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} vertical={false} />
                     <XAxis dataKey="time" {...AXIS_STYLE} />
                     <YAxis {...AXIS_STYLE} tickFormatter={(v) => `${v}%`} />
                     <Tooltip {...TOOLTIP_STYLE} />
-                    <Area type="monotone" dataKey="value" stroke="#ada3ff" strokeWidth={2} fill="url(#cpuGradient)" />
+                    <Area type="monotone" dataKey="value" stroke={CHART_COLORS.primary} strokeWidth={2} fill="url(#cpuGradient)" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -261,15 +273,15 @@ export default function MetricsPage() {
                   <AreaChart data={memoryData}>
                     <defs>
                       <linearGradient id="memoryGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#45f2b9" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#45f2b9" stopOpacity={0} />
+                        <stop offset="5%" stopColor={CHART_COLORS.secondary} stopOpacity={0.3} />
+                        <stop offset="95%" stopColor={CHART_COLORS.secondary} stopOpacity={0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#22262f" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} vertical={false} />
                     <XAxis dataKey="time" {...AXIS_STYLE} />
                     <YAxis {...AXIS_STYLE} tickFormatter={(v) => `${v}%`} />
                     <Tooltip {...TOOLTIP_STYLE} />
-                    <Area type="monotone" dataKey="value" stroke="#45f2b9" strokeWidth={2} fill="url(#memoryGradient)" />
+                    <Area type="monotone" dataKey="value" stroke={CHART_COLORS.secondary} strokeWidth={2} fill="url(#memoryGradient)" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -291,12 +303,12 @@ export default function MetricsPage() {
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={requestsData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#22262f" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} vertical={false} />
                     <XAxis dataKey="time" {...AXIS_STYLE} />
                     <YAxis {...AXIS_STYLE} />
                     <Tooltip {...TOOLTIP_STYLE} />
-                    <Bar dataKey="success" stackId="a" fill="#45f2b9" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="error" stackId="a" fill="#ff6e84" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="success" stackId="a" fill={CHART_COLORS.secondary} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="error" stackId="a" fill={CHART_COLORS.destructive} radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               )}
@@ -320,17 +332,17 @@ export default function MetricsPage() {
                   <AreaChart data={latencyData}>
                     <defs>
                       <linearGradient id="p99Gradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#ff6e84" stopOpacity={0.2} />
-                        <stop offset="95%" stopColor="#ff6e84" stopOpacity={0} />
+                        <stop offset="5%" stopColor={CHART_COLORS.destructive} stopOpacity={0.2} />
+                        <stop offset="95%" stopColor={CHART_COLORS.destructive} stopOpacity={0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#22262f" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} vertical={false} />
                     <XAxis dataKey="time" {...AXIS_STYLE} />
                     <YAxis {...AXIS_STYLE} />
                     <Tooltip {...TOOLTIP_STYLE} />
-                    <Area type="monotone" dataKey="p99" stroke="#ff6e84" strokeWidth={1} fill="url(#p99Gradient)" />
-                    <Area type="monotone" dataKey="p95" stroke="#f59e0b" strokeWidth={1} fill="none" />
-                    <Area type="monotone" dataKey="p50" stroke="#ada3ff" strokeWidth={2} fill="none" />
+                    <Area type="monotone" dataKey="p99" stroke={CHART_COLORS.destructive} strokeWidth={1} fill="url(#p99Gradient)" />
+                    <Area type="monotone" dataKey="p95" stroke={CHART_COLORS.warning} strokeWidth={1} fill="none" />
+                    <Area type="monotone" dataKey="p50" stroke={CHART_COLORS.primary} strokeWidth={2} fill="none" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}

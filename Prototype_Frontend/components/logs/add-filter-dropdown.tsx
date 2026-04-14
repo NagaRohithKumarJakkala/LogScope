@@ -96,8 +96,8 @@ export function AddFilterDropdown({
                 className={cn(
                   "flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-lg",
                   "text-left text-xs cursor-pointer",
-                  "hover:bg-white/5 transition-colors duration-100",
-                  "focus:outline-none focus:bg-white/8"
+                  "hover:bg-surface-container-highest/70 transition-colors duration-100",
+                  "focus:outline-none focus:bg-surface-container-highest"
                 )}
               >
                 <span
@@ -147,8 +147,8 @@ export function AddFilterDropdown({
                       "flex items-center gap-2 w-full px-2.5 py-1.5 rounded-lg",
                       "text-left text-xs font-mono cursor-pointer truncate",
                       "text-muted-foreground hover:text-foreground",
-                      "hover:bg-white/5 transition-colors duration-100",
-                      "focus:outline-none focus:bg-white/8"
+                      "hover:bg-surface-container-highest/70 transition-colors duration-100",
+                      "focus:outline-none focus:bg-surface-container-highest"
                     )}
                   >
                     <Server className="w-3 h-3 shrink-0 opacity-40" />

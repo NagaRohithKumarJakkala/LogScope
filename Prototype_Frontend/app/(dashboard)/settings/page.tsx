@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useCallback, useMemo, useEffect } from "react"
+import { useTheme } from "next-themes"
 import {
   Settings,
   User,
@@ -74,6 +75,7 @@ interface ApiKeyRecord {
 }
 
 export default function SettingsPage() {
+  const { theme: activeTheme, setTheme } = useTheme()
   const [activeSection, setActiveSection] = useState("profile")
   const [saved, setSaved] = useState(false)
 
@@ -90,11 +92,27 @@ export default function SettingsPage() {
       const savedNotif = localStorage.getItem("idop-settings-notifications")
       if (savedNotif) setNotifications(JSON.parse(savedNotif))
       const savedAppearance = localStorage.getItem("idop-settings-appearance")
-      if (savedAppearance) setAppearance(JSON.parse(savedAppearance))
+      if (savedAppearance) {
+        const parsedAppearance = JSON.parse(savedAppearance)
+        setAppearance(parsedAppearance)
+        if (
+          parsedAppearance?.theme === "light" ||
+          parsedAppearance?.theme === "dark" ||
+          parsedAppearance?.theme === "system"
+        ) {
+          setTheme(parsedAppearance.theme)
+        }
+      }
     } catch {
       // Ignore invalid localStorage data
     }
-  }, [])
+  }, [setTheme])
+
+  useEffect(() => {
+    if (activeTheme === "light" || activeTheme === "dark" || activeTheme === "system") {
+      setAppearance((prev) => ({ ...prev, theme: activeTheme }))
+    }
+  }, [activeTheme])
 
   // Integrations state
   const [integrations, setIntegrations] = useState([
@@ -374,7 +392,10 @@ export default function SettingsPage() {
                       return (
                         <button
                           key={theme.id}
-                          onClick={() => setAppearance((a) => ({ ...a, theme: theme.id }))}
+                          onClick={() => {
+                            setAppearance((a) => ({ ...a, theme: theme.id }))
+                            setTheme(theme.id)
+                          }}
                           className={cn(
                             "flex flex-col items-center gap-2 p-4 rounded-lg border transition-all",
                             appearance.theme === theme.id

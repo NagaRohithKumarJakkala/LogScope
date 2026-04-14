@@ -23,7 +23,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
-import { useTenant, TENANTS, type TenantId } from "@/lib/tenant-context"
+import { useTenant } from "@/lib/tenant-context"
 
 const navItems = [
   { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
@@ -39,7 +39,7 @@ interface SideNavProps {
 
 export function SideNav({ className }: SideNavProps) {
   const pathname = usePathname()
-  const { tenantId, setTenantId, tenantInitials } = useTenant()
+  const { tenantId, setTenantId, tenantInitials, tenants } = useTenant()
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -124,13 +124,13 @@ export function SideNav({ className }: SideNavProps) {
                 className="w-52 bg-surface-container-high border-border/20"
               >
                 <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">
-                  Switch Tenant
+                  Data Tenant Scope
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-border/10" />
-                {TENANTS.map((t) => (
+                {tenants.map((t) => (
                   <DropdownMenuItem
                     key={t.id}
-                    onClick={() => setTenantId(t.id as TenantId)}
+                    onClick={() => setTenantId(t.id)}
                     className="flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <div className="flex items-center gap-2">

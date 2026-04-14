@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { queryClickHouse, mapSeverity, formatTimestamp, tenantCondition } from "@/lib/api/backend"
 import { timeRangeToInterval } from "@/lib/api/config"
-import { generateSampleLogs } from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
@@ -11,11 +11,12 @@ export async function GET(request: Request) {
   const service = searchParams.get("service") || ""
   const level = searchParams.get("level") || ""
   const timeRange = searchParams.get("timeRange") || "6h"
-  const limit = Math.min(Number(searchParams.get("limit") || "100"), 500)
+  const limit = Math.min(Number(searchParams.get("limit") || "50"), 500)
+  const offset = Math.max(0, Number(searchParams.get("offset") || "0"))
   const interval = timeRangeToInterval(timeRange)
 
   try {
-    const tenantId = searchParams.get("tenantId") || "team-alice"
+    const tenantId = searchParams.get("tenantId") || "default"
     const conditions = [`timestamp > now() - INTERVAL ${interval}`, tenantCondition(tenantId)]
 
     if (query) {
@@ -61,7 +62,7 @@ export async function GET(request: Request) {
         FROM telemetry.logs
         WHERE ${where}
         ORDER BY timestamp DESC
-        LIMIT ${limit}
+        LIMIT ${limit} OFFSET ${offset}
       `),
       queryClickHouse(`
         SELECT count() as total
@@ -93,13 +94,9 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       source: "live",
-      data: { logs, total },
+      data: { logs, total, limit, offset },
     })
-  } catch {
-    const logs = generateSampleLogs(limit)
-    return NextResponse.json({
-      source: "mock",
-      data: { logs, total: logs.length },
-    })
+  } catch (err) {
+    return apiUpstreamError("Logs API", err)
   }
 }

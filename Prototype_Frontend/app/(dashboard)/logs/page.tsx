@@ -10,6 +10,8 @@ import type { LogEntry } from "@/components/logs/log-row"
 import { fetchLogs, fetchLogsHistogram, type HistogramData } from "@/lib/api/client"
 import { DataSourceBadge } from "@/components/data-source-badge"
 import { useTenant } from "@/lib/tenant-context"
+import { Button } from "@/components/ui/button"
+import { ChevronLeft, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 
 export default function LogsPage() {
@@ -27,9 +29,13 @@ export default function LogsPage() {
   const [dataSource, setDataSource] = useState<"live" | "mock" | null>(null)
   const [totalCount, setTotalCount] = useState(0)
   const [selectedBarLabel, setSelectedBarLabel] = useState<string | null>(null)
+  const [pageSize, setPageSize] = useState(50)
+  const [currentPage, setCurrentPage] = useState(0)
   const { tenantId } = useTenant()
 
-  // loadData deps: filters, timeRange, tenantId — NOT query (handled via ref)
+  const offset = currentPage * pageSize
+
+  // loadData deps: filters, timeRange, tenantId, currentPage, pageSize, offset
   const loadData = useCallback(async () => {
     setIsLoading(true)
     try {
@@ -43,7 +49,8 @@ export default function LogsPage() {
           service: serviceFilter,
           level: levelFilter,
           timeRange,
-          limit: "200",
+          limit: String(pageSize),
+          offset: String(offset),
         }),
         fetchLogsHistogram(timeRange),
       ])
@@ -61,15 +68,20 @@ export default function LogsPage() {
       ).sort()
       setAvailableServices(services)
     } catch {
-      setDataSource("mock")
+      setDataSource(null)
     } finally {
       setIsLoading(false)
     }
-  }, [filters, timeRange, tenantId])
+  }, [filters, timeRange, tenantId, currentPage, pageSize, offset])
 
-  // Clear bar selection when data reloads (time range or filters changed)
+  // Reset to page 0 when filters or time range change
   useEffect(() => {
+    setCurrentPage(0)
     setSelectedBarLabel(null)
+  }, [filters, timeRange])
+
+  // Load data when page or filters change
+  useEffect(() => {
     loadData()
   }, [loadData])
 
@@ -112,6 +124,23 @@ export default function LogsPage() {
     })
     toast.success(`Filter: ${label} = ${value}`)
   }, [])
+
+  const totalPages = Math.ceil(totalCount / pageSize)
+  const canPrev = currentPage > 0
+  const canNext = currentPage < totalPages - 1
+
+  const handlePrevPage = () => {
+    if (canPrev) setCurrentPage((p) => p - 1)
+  }
+
+  const handleNextPage = () => {
+    if (canNext) setCurrentPage((p) => p + 1)
+  }
+
+  const handlePageSizeChange = (size: number) => {
+    setPageSize(size)
+    setCurrentPage(0)
+  }
 
   return (
     <>
@@ -172,19 +201,23 @@ export default function LogsPage() {
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3 mb-3">
-                <span className="text-xs text-muted-foreground">
-                  Showing{" "}
-                  <span className="text-foreground font-semibold">{displayLogs.length}</span>
-                  {selectedBarLabel ? (
-                    <> logs at {selectedBarLabel} · <button onClick={() => setSelectedBarLabel(null)} className="text-primary hover:text-primary/70">show all</button></>
-                  ) : (
-                    <>{totalCount > allLogs.length && <> of {totalCount.toLocaleString()}</>} logs</>
-                  )}
-                </span>
-                <DataSourceBadge source={dataSource} />
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-muted-foreground">Showing <span className="text-foreground font-semibold">{displayLogs.length}</span> {totalCount > 0 && !selectedBarLabel && <>of {totalCount.toLocaleString()}</> } logs</span>
+                  <DataSourceBadge source={dataSource} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Per page:</span>
+                  <select value={pageSize} onChange={(e) => handlePageSizeChange(Number(e.target.value))} className="px-2 py-1 text-xs bg-surface-container border border-border/20 rounded text-foreground">
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                    <option value={250}>250</option>
+                  </select>
+                </div>
               </div>
               <LogTable logs={displayLogs} />
+              {totalPages > 1 && <div className="flex items-center justify-between mt-4"><span className="text-xs text-muted-foreground">Page {currentPage + 1} of {totalPages}</span><div className="flex items-center gap-2"><Button variant="outline" size="sm" onClick={handlePrevPage} disabled={!canPrev} className="gap-1.5 text-xs h-8"><ChevronLeft className="w-3.5 h-3.5" /> Previous</Button><Button variant="outline" size="sm" onClick={handleNextPage} disabled={!canNext} className="gap-1.5 text-xs h-8">Next <ChevronRight className="w-3.5 h-3.5" /></Button></div></div>}
             </>
           )}
         </div>

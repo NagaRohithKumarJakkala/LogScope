@@ -1,8 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { Terminal, HelpCircle } from "lucide-react"
+import { usePathname, useRouter } from "next/navigation"
+import { useEffect, useState } from "react"
+import { useTheme } from "next-themes"
+import { Terminal, HelpCircle, Sun, Moon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -23,7 +25,30 @@ interface TopBarProps {
 
 export function TopBar({ className, query = "", onQueryChange, onRunQuery }: TopBarProps) {
   const pathname = usePathname()
+  const router = useRouter()
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const [mounted, setMounted] = useState(false)
   const isLogsRoute = pathname === "/logs" || pathname.startsWith("/logs/")
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  const handleSignOut = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" })
+    } catch {
+      // Ignore logout endpoint failures and still route to login.
+    }
+    toast.success("Signed out")
+    router.push("/login")
+    router.refresh()
+  }
+
+  const toggleTheme = () => {
+    const current = resolvedTheme || theme || "dark"
+    setTheme(current === "dark" ? "light" : "dark")
+  }
 
   return (
     <header
@@ -81,6 +106,28 @@ export function TopBar({ className, query = "", onQueryChange, onRunQuery }: Top
 
       {/* Actions */}
       <div className="flex items-center gap-4 ml-6">
+        <Button
+          variant="outline"
+          size="sm"
+          className="bg-surface-container border-border/20"
+          onClick={handleSignOut}
+        >
+          Sign out
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="text-muted-foreground hover:text-foreground"
+          onClick={toggleTheme}
+          title={mounted && (resolvedTheme || theme) === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        >
+          {mounted && (resolvedTheme || theme) === "dark" ? (
+            <Sun className="w-5 h-5" />
+          ) : (
+            <Moon className="w-5 h-5" />
+          )}
+          <span className="sr-only">Toggle theme</span>
+        </Button>
         <Button
           variant="ghost"
           size="icon"

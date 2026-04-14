@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { queryClickHouse, mapSeverity, formatTimestamp, tenantCondition } from "@/lib/api/backend"
 import { timeRangeToInterval } from "@/lib/api/config"
-import { SAMPLE_TRACES } from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   const interval = timeRangeToInterval(timeRange)
 
   try {
-    const tenantId = searchParams.get("tenantId") || "team-alice"
+    const tenantId = searchParams.get("tenantId") || "default"
     const conditions = [
       `timestamp > now() - INTERVAL ${interval}`,
       "trace_id != ''",
@@ -114,17 +114,7 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({ source: "live", data: traces })
-  } catch {
-    let mockTraces = [...SAMPLE_TRACES]
-    if (status !== "all") {
-      mockTraces = mockTraces.filter((t) => t.status === status)
-    }
-    if (search) {
-      const q = search.toLowerCase()
-      mockTraces = mockTraces.filter(
-        (t) => t.name.toLowerCase().includes(q) || t.service.toLowerCase().includes(q)
-      )
-    }
-    return NextResponse.json({ source: "mock", data: mockTraces })
+  } catch (err) {
+    return apiUpstreamError("Traces API", err)
   }
 }

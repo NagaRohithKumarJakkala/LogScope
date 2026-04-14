@@ -31,6 +31,8 @@ export interface DashboardData {
 export interface LogsResponse {
   logs: LogEntry[]
   total: number
+  limit?: number
+  offset?: number
 }
 
 export interface HistogramData {
@@ -119,9 +121,9 @@ export interface HealthStatus {
 
 function getCurrentTenantId(): string {
   try {
-    return localStorage.getItem("idop-tenant-id") || "team-alice"
+    return localStorage.getItem("idop-tenant-id") || "default"
   } catch {
-    return "team-alice"
+    return "default"
   }
 }
 
@@ -149,6 +151,7 @@ export async function fetchLogs(params: {
   level?: string
   timeRange?: string
   limit?: string
+  offset?: string
 }): Promise<ApiResponse<LogsResponse>> {
   return apiFetch("/api/logs", params)
 }
@@ -191,4 +194,10 @@ export async function fetchAlerts(): Promise<ApiResponse<AlertData[]>> {
 
 export async function fetchHealth(): Promise<ApiResponse<HealthStatus>> {
   return apiFetch("/api/health")
+}
+
+export async function fetchTenants(): Promise<ApiResponse<string[]>> {
+  const res = await fetch("/api/tenants")
+  if (!res.ok) throw new Error(`API ${res.status}: /api/tenants`)
+  return res.json()
 }

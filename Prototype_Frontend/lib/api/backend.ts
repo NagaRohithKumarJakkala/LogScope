@@ -37,10 +37,7 @@ export async function queryClickHouse<T = Record<string, unknown>>(
 
 export async function clickhouseHealthy(): Promise<boolean> {
   try {
-    const url = new URL(`${CLICKHOUSE_URL}/ping`)
-    url.searchParams.set("user", CLICKHOUSE_USER)
-    url.searchParams.set("password", CLICKHOUSE_PASSWORD)
-    const res = await fetch(url.toString(), {
+    const res = await fetch(`${CLICKHOUSE_URL}/ping`, {
       signal: AbortSignal.timeout(HEALTH_TIMEOUT),
     })
     return res.ok
@@ -126,7 +123,7 @@ async function checkEndpoint(
 
 export async function checkAllServices(): Promise<ServiceHealthResult[]> {
   return Promise.all([
-    checkEndpoint("ClickHouse", `${CLICKHOUSE_URL}/ping?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}`),
+    checkEndpoint("ClickHouse", `${CLICKHOUSE_URL}/ping`),
     checkEndpoint("Vector Aggregator", `${VECTOR_HEALTH_URL}/health`),
     checkEndpoint("Prometheus", `${PROMETHEUS_URL}/-/healthy`),
     checkEndpoint("Flink", `${FLINK_URL}/overview`),
@@ -177,14 +174,10 @@ export function formatUnixToIST(epochSec: number): string {
 
 // ─── Tenant ID ───────────────────────────────────────────────────────────────
 
-const VALID_TENANTS = new Set([
-  "team-alice", "team-bob", "team-charlie", "team-delta", "team-echo",
-])
-
 /** Validate and sanitize tenant ID to prevent SQL injection */
 export function safeTenantId(raw: string | null): string {
-  const id = (raw || "team-alice").replace(/[^a-z0-9-]/gi, "")
-  return VALID_TENANTS.has(id) ? id : "team-alice"
+  const id = (raw || "default").trim()
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/.test(id) ? id : "default"
 }
 
 /** Return the SQL condition fragment for tenant filtering */

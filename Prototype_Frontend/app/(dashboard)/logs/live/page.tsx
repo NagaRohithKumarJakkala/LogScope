@@ -47,7 +47,7 @@ export default function LiveTailPage() {
         })
       }
     } catch {
-      // Silently retry next interval
+      setDataSource(null)
     }
   }, [tenantId, levelFilter, serviceFilter])
 

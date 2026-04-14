@@ -45,9 +45,9 @@ const settingsSections = [
 ]
 
 const INITIAL_PROFILE = {
-  firstName: "John",
-  lastName: "Doe",
-  email: "john.doe@example.com",
+  firstName: "Observability",
+  lastName: "Operator",
+  email: "auth-not-configured@local",
   timezone: "utc",
 }
 
@@ -63,6 +63,14 @@ const INITIAL_APPEARANCE = {
   compactMode: false,
   lineNumbers: true,
   relativeTimestamps: true,
+}
+
+interface ApiKeyRecord {
+  id: string
+  name: string
+  created: string
+  lastUsed: string
+  key: string
 }
 
 export default function SettingsPage() {
@@ -95,6 +103,8 @@ export default function SettingsPage() {
     { name: "GitHub", status: "not_connected", icon: "G" },
     { name: "Jira", status: "not_connected", icon: "J" },
   ])
+  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([])
+  const [loadingKeys, setLoadingKeys] = useState(false)
 
   const isDirty = useMemo(() => {
     const profileChanged =
@@ -140,6 +150,52 @@ export default function SettingsPage() {
       })
     )
   }, [])
+
+  const loadApiKeys = useCallback(async () => {
+    setLoadingKeys(true)
+    try {
+      const res = await fetch("/api/keys", { cache: "no-store" })
+      if (!res.ok) throw new Error("Unable to load API keys")
+      const body = await res.json()
+      setApiKeys(Array.isArray(body?.data) ? body.data : [])
+    } catch {
+      toast.error("Unable to load API keys")
+    } finally {
+      setLoadingKeys(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (activeSection === "api") {
+      loadApiKeys()
+    }
+  }, [activeSection, loadApiKeys])
+
+  const handleGenerateApiKey = useCallback(async () => {
+    try {
+      const res = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: `Generated Key ${new Date().toLocaleDateString()}` }),
+      })
+      if (!res.ok) throw new Error("Unable to generate key")
+      toast.success("API key created")
+      await loadApiKeys()
+    } catch {
+      toast.error("Unable to generate API key")
+    }
+  }, [loadApiKeys])
+
+  const handleRevokeApiKey = useCallback(async (id: string, name: string) => {
+    try {
+      const res = await fetch(`/api/keys/${id}`, { method: "DELETE" })
+      if (!res.ok) throw new Error("Unable to revoke key")
+      toast.success(`"${name}" revoked`)
+      await loadApiKeys()
+    } catch {
+      toast.error("Unable to revoke API key")
+    }
+  }, [loadApiKeys])
 
   return (
     <div className="flex flex-col lg:flex-row gap-6 p-8 animate-fade-in">
@@ -363,49 +419,40 @@ export default function SettingsPage() {
           <div className="flex flex-col gap-6 animate-fade-in-up">
             <Card className="bg-surface-container border-border/10">
               <CardHeader>
-                <CardTitle className="text-lg">Security Settings</CardTitle>
+                <CardTitle className="text-lg">Access Control</CardTitle>
                 <CardDescription>
-                  Manage your account security and authentication
+                  Authentication is not configured for this deployment
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-6">
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="currentPassword">Current Password</Label>
-                  <Input
-                    id="currentPassword"
-                    type="password"
-                    placeholder="Enter current password"
-                    className="bg-surface-container-high border-border/20"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="newPassword">New Password</Label>
-                    <Input
-                      id="newPassword"
-                      type="password"
-                      placeholder="Enter new password"
-                      className="bg-surface-container-high border-border/20"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="confirmPassword">Confirm Password</Label>
-                    <Input
-                      id="confirmPassword"
-                      type="password"
-                      placeholder="Confirm new password"
-                      className="bg-surface-container-high border-border/20"
-                    />
-                  </div>
+                <div className="rounded-lg border border-warning/30 bg-warning/10 p-4">
+                  <p className="text-sm font-medium text-foreground">No real sign-in provider connected</p>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Password changes, 2FA setup, account deletion, and API key revocation are disabled in this environment.
+                  </p>
                 </div>
 
                 <Button
                   variant="outline"
                   className="w-fit bg-surface-container border-border/20"
-                  onClick={() => toast.info("Password update coming soon")}
+                  onClick={() => toast.info("Connect an identity provider to enable auth controls")}
                 >
-                  Update Password
+                  Configure Identity Provider
+                </Button>
+
+                <Button
+                  variant="outline"
+                  className="w-fit bg-surface-container border-border/20"
+                  onClick={async () => {
+                    try {
+                      await fetch("/api/auth/logout", { method: "POST" })
+                    } catch {
+                      // Best-effort logout
+                    }
+                    window.location.href = "/login"
+                  }}
+                >
+                  Sign Out
                 </Button>
 
                 <Separator className="bg-border/10" />
@@ -418,7 +465,7 @@ export default function SettingsPage() {
                     <div>
                       <p className="font-medium text-foreground">Two-Factor Authentication</p>
                       <p className="text-sm text-muted-foreground">
-                        Add an extra layer of security
+                        Available only after real authentication is configured
                       </p>
                     </div>
                   </div>
@@ -426,9 +473,9 @@ export default function SettingsPage() {
                     variant="outline"
                     size="sm"
                     className="bg-surface-container border-border/20"
-                    onClick={() => toast.info("2FA setup coming soon")}
+                    onClick={() => toast.info("2FA unavailable: no authentication provider configured")}
                   >
-                    Enable
+                    Unavailable
                   </Button>
                 </div>
               </CardContent>
@@ -436,9 +483,9 @@ export default function SettingsPage() {
 
             <Card className="bg-surface-container border-border/10">
               <CardHeader>
-                <CardTitle className="text-lg text-destructive">Danger Zone</CardTitle>
+                <CardTitle className="text-lg text-destructive">Restricted Actions</CardTitle>
                 <CardDescription>
-                  Irreversible actions for your account
+                  Actions below require a real authenticated user session
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -446,15 +493,15 @@ export default function SettingsPage() {
                   <div>
                     <p className="font-medium text-foreground">Delete Account</p>
                     <p className="text-sm text-muted-foreground">
-                      Permanently delete your account and all data
+                      Disabled because no user identity is currently verified
                     </p>
                   </div>
                   <Button
                     variant="destructive"
                     size="sm"
-                    onClick={() => toast.error("This action is not available in demo mode")}
+                    onClick={() => toast.error("Unavailable: authentication provider not configured")}
                   >
-                    Delete
+                    Disabled
                   </Button>
                 </div>
               </CardContent>
@@ -517,13 +564,13 @@ export default function SettingsPage() {
               <CardHeader>
                 <CardTitle className="text-lg">API Keys</CardTitle>
                 <CardDescription>
-                  Manage API keys for programmatic access
+                  Server-protected key management for authenticated sessions
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
                 <Button
                   className="w-fit gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-                  onClick={() => toast.info("API key generation coming soon")}
+                  onClick={handleGenerateApiKey}
                 >
                   <Key className="w-4 h-4" />
                   Generate New Key
@@ -531,12 +578,13 @@ export default function SettingsPage() {
 
                 <Separator className="bg-border/10" />
 
-                {[
-                  { name: "Production Key", created: "2026-03-15", lastUsed: "2 hours ago", key: "sk-prod-****-****-****-7f3a" },
-                  { name: "Development Key", created: "2026-02-01", lastUsed: "5 days ago", key: "sk-dev-****-****-****-2b91" },
-                ].map((apiKey) => (
+                {loadingKeys ? (
+                  <p className="text-sm text-muted-foreground">Loading keys...</p>
+                ) : apiKeys.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No API keys available.</p>
+                ) : apiKeys.map((apiKey) => (
                   <div
-                    key={apiKey.name}
+                    key={apiKey.id}
                     className="flex items-center justify-between p-4 rounded-lg border border-border/10 bg-surface-container-high/50"
                   >
                     <div className="flex items-center gap-3">
@@ -567,7 +615,7 @@ export default function SettingsPage() {
                         variant="ghost"
                         size="sm"
                         className="text-destructive hover:text-destructive"
-                        onClick={() => toast.error("Cannot revoke keys in demo mode")}
+                        onClick={() => handleRevokeApiKey(apiKey.id, apiKey.name)}
                       >
                         Revoke
                       </Button>

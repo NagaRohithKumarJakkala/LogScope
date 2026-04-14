@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { queryClickHouse, tenantCondition } from "@/lib/api/backend"
 import { timeRangeToInterval } from "@/lib/api/config"
-import { generateHistogramData, generateTimeLabels } from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
@@ -27,7 +27,7 @@ function istTimeLabel(epochMs: number): string {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const timeRange = searchParams.get("timeRange") || "6h"
-  const tenantId = searchParams.get("tenantId") || "team-alice"
+  const tenantId = searchParams.get("tenantId") || "default"
   const interval = timeRangeToInterval(timeRange)
   const tc = tenantCondition(tenantId)
 
@@ -106,18 +106,7 @@ export async function GET(request: Request) {
       source: "live",
       data: { bars: normalizedBars, timeLabels, peakLabel },
     })
-  } catch {
-    const bars = generateHistogramData(numSlots)
-    const timeLabels = generateTimeLabels(Math.ceil(totalRangeMinutes / 60))
-    const peak = Math.max(...bars.map((b) => b.value))
-
-    return NextResponse.json({
-      source: "mock",
-      data: {
-        bars: bars.map((b) => ({ ...b, label: "" })),
-        timeLabels,
-        peakLabel: `${(peak * 120).toLocaleString()} logs/min peak`,
-      },
-    })
+  } catch (err) {
+    return apiUpstreamError("Log histogram API", err)
   }
 }

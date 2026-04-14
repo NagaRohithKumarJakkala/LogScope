@@ -14,7 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { SAMPLE_PATTERNS, type LogPattern } from "@/lib/mock-data"
+import type { LogPattern } from "@/lib/mock-data"
 import { fetchPatterns, type PatternData } from "@/lib/api/client"
 import { DataSourceBadge } from "@/components/data-source-badge"
 import { useTenant } from "@/lib/tenant-context"
@@ -35,7 +35,7 @@ export default function PatternsPage() {
   const [timeRange, setTimeRange] = useState("24h")
   const [sortBy, setSortBy] = useState<SortKey>("count")
   const [selectedPatternId, setSelectedPatternId] = useState<string | null>(null)
-  const [patterns, setPatterns] = useState<LogPattern[]>(SAMPLE_PATTERNS)
+  const [patterns, setPatterns] = useState<LogPattern[]>([])
   const [dataSource, setDataSource] = useState<"live" | "mock" | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const { tenantId } = useTenant()
@@ -59,8 +59,7 @@ export default function PatternsPage() {
       }))
       setPatterns(mapped)
     } catch {
-      setDataSource("mock")
-      setPatterns(SAMPLE_PATTERNS)
+      setDataSource(null)
     } finally {
       setIsLoading(false)
     }

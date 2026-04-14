@@ -1,18 +1,14 @@
 import { NextResponse } from "next/server"
 import { queryClickHouse, queryPrometheusRange, tenantCondition, formatUnixToIST } from "@/lib/api/backend"
 import { timeRangeToInterval, timeRangeToSeconds, timeRangeToPrevInterval } from "@/lib/api/config"
-import {
-  generateTimeSeries,
-  generateRequestData,
-  generateLatencyData,
-} from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const timeRange = searchParams.get("timeRange") || "24h"
-  const tenantId = searchParams.get("tenantId") || "team-alice"
+  const tenantId = searchParams.get("tenantId") || "default"
   const interval = timeRangeToInterval(timeRange)
   const seconds = timeRangeToSeconds(timeRange)
   const prevInterval = timeRangeToPrevInterval(timeRange)
@@ -140,19 +136,19 @@ export async function GET(request: Request) {
         }
       }
     } catch {
-      // Use synthetic data derived from request load
+      // Prometheus optional - deterministic fallback from live request load below
     }
 
-    // If Prometheus had no data, derive CPU/memory from request volume
+    // If Prometheus had no data, derive CPU/memory deterministically from request volume
     if (cpuSeries.length === 0) {
       const maxReq = Math.max(...requestsSeries.map((r) => r.success + r.error), 1)
       cpuSeries = requestsSeries.map((r) => ({
         time: r.time,
-        value: Math.round(((r.success + r.error) / maxReq) * 60 + Math.random() * 10),
+        value: Math.round(Math.min(95, ((r.success + r.error) / maxReq) * 70)),
       }))
       memorySeries = requestsSeries.map((r) => ({
         time: r.time,
-        value: Math.round(55 + ((r.success + r.error) / maxReq) * 25 + Math.random() * 5),
+        value: Math.round(Math.min(95, 45 + ((r.success + r.error) / maxReq) * 35)),
       }))
     }
 
@@ -208,30 +204,7 @@ export async function GET(request: Request) {
         serviceHealth,
       },
     })
-  } catch {
-    // Fallback to mock data
-    const points = timeRange === "1h" ? 12 : timeRange === "6h" ? 18 : 24
-    return NextResponse.json({
-      source: "mock",
-      data: {
-        cpu: generateTimeSeries(points, 42, 20),
-        memory: generateTimeSeries(points, 68, 12),
-        requests: generateRequestData(points),
-        latency: generateLatencyData(points),
-        summary: {
-          cpuUsage: 42, cpuChange: -8.2,
-          memoryUsage: 68, memoryChange: 3.1,
-          requestRate: "2.4K", requestChange: 12.5,
-          avgLatency: 45, latencyChange: -15.3,
-        },
-        serviceHealth: [
-          { name: "auth-api", status: "healthy", requests: "12.4K", errorRate: "0.02%", latency: "23ms" },
-          { name: "user-service", status: "healthy", requests: "8.2K", errorRate: "0.05%", latency: "45ms" },
-          { name: "payment-gateway", status: "degraded", requests: "3.1K", errorRate: "2.1%", latency: "156ms" },
-          { name: "notification-service", status: "healthy", requests: "15.8K", errorRate: "0.01%", latency: "12ms" },
-          { name: "analytics-engine", status: "healthy", requests: "5.6K", errorRate: "0.08%", latency: "89ms" },
-        ],
-      },
-    })
+  } catch (err) {
+    return apiUpstreamError("Metrics API", err)
   }
 }

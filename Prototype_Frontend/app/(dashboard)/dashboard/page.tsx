@@ -140,7 +140,7 @@ export default function DashboardPage() {
       setServiceHealth(result.data.serviceHealth)
       setRecentActivity(result.data.recentActivity)
     } catch {
-      setDataSource("mock")
+      setDataSource(null)
     } finally {
       setIsLoading(false)
       setIsRefreshing(false)

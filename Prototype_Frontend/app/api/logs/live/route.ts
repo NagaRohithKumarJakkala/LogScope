@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server"
 import { queryClickHouse, mapSeverity, formatTimestamp, tenantCondition } from "@/lib/api/backend"
-import { generateSampleLogs } from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const since = searchParams.get("since") || ""
-  const tenantId = searchParams.get("tenantId") || "team-alice"
+  const tenantId = searchParams.get("tenantId") || "default"
   const level = searchParams.get("level") || ""
   const service = searchParams.get("service") || ""
   const tc = tenantCondition(tenantId)
@@ -80,12 +80,7 @@ export async function GET(request: Request) {
       source: "live",
       data: { logs, total: logs.length },
     })
-  } catch {
-    // Fallback: generate a few random logs
-    const logs = generateSampleLogs(3)
-    return NextResponse.json({
-      source: "mock",
-      data: { logs, total: logs.length },
-    })
+  } catch (err) {
+    return apiUpstreamError("Live logs API", err)
   }
 }

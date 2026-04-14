@@ -1,7 +1,7 @@
 ﻿import { NextResponse } from "next/server"
 import { queryClickHouse, checkAllServices, tenantCondition } from "@/lib/api/backend"
 import { timeRangeToInterval, timeRangeToPrevInterval } from "@/lib/api/config"
-import { generateDashboardStats, SERVICES } from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
@@ -45,10 +45,16 @@ function buildThroughputGrid(
   return slots
 }
 
+function toPct(part: number, total: number): number {
+  if (total <= 0) return 100
+  const value = (1 - part / total) * 100
+  return Math.max(0, Math.min(100, Math.round(value * 100) / 100))
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const timeRange = searchParams.get("timeRange") || "24h"
-  const tenantId = searchParams.get("tenantId") || "team-alice"
+  const tenantId = searchParams.get("tenantId") || "default"
   const interval = timeRangeToInterval(timeRange)
   const prevInterval = timeRangeToPrevInterval(timeRange)
   const tc = tenantCondition(tenantId)
@@ -185,12 +191,12 @@ export async function GET(request: Request) {
       },
     ]
 
-    // Rolling hourly grid â€” zero-filled so chart always extends to current hour
+    // Rolling hourly grid - zero-filled so chart always extends to current hour
     const throughput = buildThroughputGrid(throughputResult.data as any[], totalHours)
 
     const serviceHealth = (redMetrics.data as any[]).map((r) => ({
       name: r.name,
-      uptime: 99 + Math.random() * 0.99,
+      uptime: toPct(Number(r.errors || 0), Number(r.total_requests || 0)),
       requests: Number(r.total_requests),
       errors: Number(r.errors),
       latency: Math.round(Number(r.p95_latency || r.avg_latency || 0)),
@@ -204,15 +210,15 @@ export async function GET(request: Request) {
       const sev = (r.severity_text || "INFO").toUpperCase()
       const isErr = sev === "ERROR" || sev === "CRITICAL" || sev === "FATAL"
       const isAnomaly = Number(r.is_anomalous) === 1
-      const label = isAnomaly ? "âš¡ Anomaly" : isErr ? "âœ— Error" : "âš  Warning"
+      const label = isAnomaly ? "Anomaly" : isErr ? "Error" : "Warning"
       recentActivity.push({
         time: r.time,
-        event: `[${r.service_name}] ${label}: ${(r.body || "â€”").slice(0, 80)}`,
+        event: `[${r.service_name}] ${label}: ${(r.body || "-").slice(0, 80)}`,
         type: isErr || isAnomaly ? "error" : "info",
       })
     }
 
-    // Health check summary (compact â€” not one item per service)
+    // Health check summary (compact - not one item per service)
     const unhealthy = healthResults.filter((s) => !s.healthy)
     const healthyCount = healthResults.filter((s) => s.healthy).length
     if (unhealthy.length > 0) {
@@ -243,38 +249,6 @@ export async function GET(request: Request) {
       data: { stats, throughput, serviceHealth, recentActivity },
     })
   } catch (err) {
-    // Fallback to mock data
-    const stats = generateDashboardStats()
-    // Rolling 24-hour mock throughput
-    const now = Date.now()
-    const throughput = Array.from({ length: 24 }, (_, i) => {
-      const slotMs = Math.floor((now - (23 - i) * 3_600_000) / 3_600_000) * 3_600_000
-      return {
-        time: new Date(slotMs).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }),
-        cold: Math.floor(Math.random() * 8000) + 4000,
-        hot: Math.floor(Math.random() * 2000) + 500,
-        dlq: Math.floor(Math.random() * 100) + 10,
-      }
-    })
-    const serviceHealth = SERVICES.slice(0, 8).map((s) => ({
-      name: s,
-      uptime: +(99 + Math.random() * 0.99).toFixed(2),
-      requests: Math.floor(Math.random() * 5000) + 1000,
-      errors: Math.floor(Math.random() * 50),
-      latency: Math.floor(Math.random() * 200) + 20,
-    }))
-    const recentActivity = [
-      { time: "2 min ago", event: "Alert resolved: High Latency on api-gateway", type: "success" as const },
-      { time: "8 min ago", event: "New deployment: auth-api v2.4.1", type: "info" as const },
-      { time: "15 min ago", event: "Alert firing: Memory Warning on user-service", type: "error" as const },
-      { time: "23 min ago", event: "Scaling event: metrics-worker 3â†’5 replicas", type: "info" as const },
-      { time: "41 min ago", event: "Certificate renewal: ingress-gateway TLS", type: "success" as const },
-      { time: "1 hr ago", event: "Alert resolved: CPU Utilization on analytics-engine", type: "success" as const },
-    ]
-
-    return NextResponse.json({
-      source: "mock",
-      data: { stats, throughput, serviceHealth, recentActivity },
-    })
+    return apiUpstreamError("Dashboard API", err)
   }
 }

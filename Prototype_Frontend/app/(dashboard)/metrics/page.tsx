@@ -32,8 +32,7 @@ import {
   BarChart,
   Bar,
 } from "recharts"
-import { generateTimeSeries, generateRequestData, generateLatencyData, SERVICES } from "@/lib/mock-data"
-import { fetchMetrics, type MetricsData } from "@/lib/api/client"
+import { fetchMetrics } from "@/lib/api/client"
 import { DataSourceBadge } from "@/components/data-source-badge"
 import { useTenant } from "@/lib/tenant-context"
 import { cn } from "@/lib/utils"
@@ -115,14 +114,6 @@ function MetricCard({ title, value, change, icon: Icon, suffix = "", isLoading }
   )
 }
 
-const FALLBACK_SERVICE_HEALTH = [
-  { name: "auth-api", status: "healthy" as const, requests: "12.4K", errorRate: "0.02%", latency: "23ms" },
-  { name: "user-service", status: "healthy" as const, requests: "8.2K", errorRate: "0.05%", latency: "45ms" },
-  { name: "payment-gateway", status: "degraded" as const, requests: "3.1K", errorRate: "2.1%", latency: "156ms" },
-  { name: "notification-service", status: "healthy" as const, requests: "15.8K", errorRate: "0.01%", latency: "12ms" },
-  { name: "analytics-engine", status: "healthy" as const, requests: "5.6K", errorRate: "0.08%", latency: "89ms" },
-]
-
 export default function MetricsPage() {
   const [timeRange, setTimeRange] = useState("24h")
   const [isLoading, setIsLoading] = useState(true)
@@ -147,13 +138,7 @@ export default function MetricsPage() {
       setSummary(result.data.summary)
       setServiceHealth(result.data.serviceHealth)
     } catch {
-      // Fallback to local mock data
-      setDataSource("mock")
-      const points = timeRange === "1h" ? 12 : timeRange === "6h" ? 18 : 24
-      setCpuData(generateTimeSeries(points, 42, 20))
-      setMemoryData(generateTimeSeries(points, 68, 12))
-      setRequestsData(generateRequestData(points))
-      setLatencyData(generateLatencyData(points))
+      setDataSource(null)
     }
   }, [timeRange, tenantId])
 
@@ -220,10 +205,10 @@ export default function MetricsPage() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard title="CPU Usage" value={String(summary.cpuUsage || 42)} suffix="%" change={summary.cpuChange || -8.2} icon={Cpu} isLoading={isLoading} />
-        <MetricCard title="Memory Usage" value={String(summary.memoryUsage || 68)} suffix="%" change={summary.memoryChange || 3.1} icon={HardDrive} isLoading={isLoading} />
-        <MetricCard title="Request Rate" value={summary.requestRate || "2.4K"} suffix="/min" change={summary.requestChange || 12.5} icon={Activity} isLoading={isLoading} />
-        <MetricCard title="Avg Latency" value={String(summary.avgLatency || 45)} suffix="ms" change={summary.latencyChange || -15.3} icon={Clock} isLoading={isLoading} />
+        <MetricCard title="CPU Usage" value={String(summary.cpuUsage)} suffix="%" change={summary.cpuChange} icon={Cpu} isLoading={isLoading} />
+        <MetricCard title="Memory Usage" value={String(summary.memoryUsage)} suffix="%" change={summary.memoryChange} icon={HardDrive} isLoading={isLoading} />
+        <MetricCard title="Request Rate" value={summary.requestRate} suffix="/min" change={summary.requestChange} icon={Activity} isLoading={isLoading} />
+        <MetricCard title="Avg Latency" value={String(summary.avgLatency)} suffix="ms" change={summary.latencyChange} icon={Clock} isLoading={isLoading} />
       </div>
 
       {/* Charts Grid */}
@@ -388,7 +373,7 @@ export default function MetricsPage() {
                 </tr>
               </thead>
               <tbody>
-                {(serviceHealth.length > 0 ? serviceHealth : FALLBACK_SERVICE_HEALTH).map((service, i) => (
+                {serviceHealth.map((service, i) => (
                   <tr
                     key={service.name}
                     className="border-b border-border/5 hover:bg-surface-container-high/30 transition-colors animate-fade-in-up"

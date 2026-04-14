@@ -22,7 +22,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import { SAMPLE_TRACES, type Span, type Trace } from "@/lib/mock-data"
+import type { Span, Trace } from "@/lib/mock-data"
 import { fetchTraces, type TraceData } from "@/lib/api/client"
 import { DataSourceBadge } from "@/components/data-source-badge"
 import { useTenant } from "@/lib/tenant-context"
@@ -129,7 +129,7 @@ export default function TracesPage() {
   const [timeRange, setTimeRange] = useState("1h")
   const [statusFilter, setStatusFilter] = useState<"all" | "ok" | "error">("all")
   const [isLoading, setIsLoading] = useState(true)
-  const [traces, setTraces] = useState<Trace[]>(SAMPLE_TRACES)
+  const [traces, setTraces] = useState<Trace[]>([])
   const [dataSource, setDataSource] = useState<"live" | "mock" | null>(null)
   const { tenantId } = useTenant()
 
@@ -158,9 +158,7 @@ export default function TracesPage() {
         setExpandedTrace(mapped[0].id)
       }
     } catch {
-      setDataSource("mock")
-      setTraces(SAMPLE_TRACES)
-      if (!expandedTrace) setExpandedTrace("trace-001")
+      setDataSource(null)
     }
   }, [timeRange, statusFilter, searchQuery, tenantId])
 

@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
-import { SAMPLE_ALERTS, type AlertRule } from "@/lib/mock-data"
+import type { AlertRule } from "@/lib/mock-data"
 import { fetchAlerts, type AlertData } from "@/lib/api/client"
 import { DataSourceBadge } from "@/components/data-source-badge"
 import { useTenant } from "@/lib/tenant-context"
@@ -161,7 +161,7 @@ function AlertCard({
 }
 
 export default function AlertsPage() {
-  const [alertsState, setAlertsState] = useState<AlertRule[]>(SAMPLE_ALERTS)
+  const [alertsState, setAlertsState] = useState<AlertRule[]>([])
   const [searchQuery, setSearchQuery] = useState("")
   const [filter, setFilter] = useState<"all" | "firing" | "resolved">("all")
   const [dataSource, setDataSource] = useState<"live" | "mock" | null>(null)
@@ -185,8 +185,7 @@ export default function AlertsPage() {
       }))
       setAlertsState(mapped)
     } catch {
-      setDataSource("mock")
-      setAlertsState(SAMPLE_ALERTS)
+      setDataSource(null)
     }
   }, [tenantId])
 

@@ -4,13 +4,13 @@ import {
   queryClickHouse,
   tenantCondition,
 } from "@/lib/api/backend"
-import { SAMPLE_ALERTS } from "@/lib/mock-data"
+import { apiUpstreamError } from "@/app/api/_utils"
 
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
-  const tenantId = searchParams.get("tenantId") || "team-alice"
+  const tenantId = searchParams.get("tenantId") || "default"
   const tc = tenantCondition(tenantId)
 
   try {
@@ -274,8 +274,8 @@ export async function GET(request: Request) {
         notificationChannels: [],
       }],
     })
-  } catch {
-    return NextResponse.json({ source: "mock", data: SAMPLE_ALERTS })
+  } catch (err) {
+    return apiUpstreamError("Alerts API", err)
   }
 }
 

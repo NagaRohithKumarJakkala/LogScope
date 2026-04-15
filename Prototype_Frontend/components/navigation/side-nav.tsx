@@ -1,7 +1,9 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useTheme } from "next-themes"
 import {
   LayoutDashboard,
   Database,
@@ -9,11 +11,12 @@ import {
   GitBranch,
   Bell,
   Settings,
-  ChevronDown,
+  Sun,
+  Moon,
   Check,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   DropdownMenu,
@@ -39,13 +42,26 @@ interface SideNavProps {
 
 export function SideNav({ className }: SideNavProps) {
   const pathname = usePathname()
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const [mounted, setMounted] = useState(false)
   const { tenantId, setTenantId, tenantInitials, tenants } = useTenant()
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  const isDarkTheme = mounted && (resolvedTheme || theme) === "dark"
+
+  const toggleTheme = () => {
+    const current = resolvedTheme || theme || "dark"
+    setTheme(current === "dark" ? "light" : "dark")
+  }
 
   return (
     <TooltipProvider delayDuration={0}>
       <aside
         className={cn(
-          "fixed left-0 top-0 h-screen w-20 flex flex-col border-r border-border/15 bg-surface-container shadow-[24px_0_40px_rgba(0,0,0,0.4)] z-50",
+          "fixed left-0 top-0 h-screen w-20 flex flex-col border-r border-border/15 bg-surface-container z-50",
           className
         )}
       >
@@ -104,6 +120,23 @@ export function SideNav({ className }: SideNavProps) {
               </TooltipTrigger>
               <TooltipContent side="right" className="bg-surface-container-highest border-border/20 text-foreground text-xs font-medium">
                 Settings
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="group flex items-center justify-center w-12 h-12 rounded-xl transition-all duration-200 text-foreground/50 hover:bg-surface-container-high hover:text-foreground"
+                  title={isDarkTheme ? "Switch to light mode" : "Switch to dark mode"}
+                >
+                  {isDarkTheme ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+                  <span className="sr-only">Toggle theme</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" className="bg-surface-container-highest border-border/20 text-foreground text-xs font-medium">
+                {isDarkTheme ? "Light mode" : "Dark mode"}
               </TooltipContent>
             </Tooltip>
 

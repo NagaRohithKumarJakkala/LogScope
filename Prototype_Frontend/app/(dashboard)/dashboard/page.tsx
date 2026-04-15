@@ -45,6 +45,16 @@ const iconMap: Record<string, React.ElementType> = {
   "check-circle": CheckCircle,
 }
 
+const CHART_COLORS = {
+  primary: "var(--primary)",
+  secondary: "var(--secondary)",
+  destructive: "var(--destructive)",
+  muted: "var(--muted-foreground)",
+  tooltipBg: "var(--surface-container-high)",
+  tooltipBorder: "var(--border)",
+  tooltipLabel: "var(--foreground)",
+} as const
+
 function generateSparkline(points: number = 12, base: number = 50, range: number = 30) {
   return Array.from({ length: points }, (_, i) => ({
     v: Math.max(0, base + Math.sin(i / 2) * range * 0.5 + (Math.random() - 0.5) * range),
@@ -100,11 +110,17 @@ function StatCard({ stat, index }: { stat: DashboardStat; index: number }) {
             <AreaChart data={sparkData}>
               <defs>
                 <linearGradient id={`spark-${index}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={isPositive ? "#45f2b9" : "#ff6e84"} stopOpacity={0.3} />
-                  <stop offset="100%" stopColor={isPositive ? "#45f2b9" : "#ff6e84"} stopOpacity={0} />
+                  <stop offset="0%" stopColor={isPositive ? CHART_COLORS.secondary : CHART_COLORS.destructive} stopOpacity={0.3} />
+                  <stop offset="100%" stopColor={isPositive ? CHART_COLORS.secondary : CHART_COLORS.destructive} stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <Area type="monotone" dataKey="v" stroke={isPositive ? "#45f2b9" : "#ff6e84"} strokeWidth={1.5} fill={`url(#spark-${index})`} />
+              <Area
+                type="monotone"
+                dataKey="v"
+                stroke={isPositive ? CHART_COLORS.secondary : CHART_COLORS.destructive}
+                strokeWidth={1.5}
+                fill={`url(#spark-${index})`}
+              />
             </AreaChart>
           </ResponsiveContainer>
         </div>
@@ -207,9 +223,9 @@ export default function DashboardPage() {
               <div className="flex items-center justify-between">
                 <CardTitle className="text-sm font-semibold">Pipeline Throughput</CardTitle>
                 <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#45f2b9]" /> Cold Path</span>
-                  <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#ada3ff]" /> Hot Path</span>
-                  <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#ff6e84]" /> DLQ</span>
+                  <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-secondary" /> Cold Path</span>
+                  <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-primary" /> Hot Path</span>
+                  <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-destructive" /> DLQ</span>
                 </div>
               </div>
             </CardHeader>
@@ -222,24 +238,29 @@ export default function DashboardPage() {
                     tickLine={false}
                     axisLine={false}
                     interval="preserveStartEnd"
-                    tick={{ fill: "#a9abb3" }}
+                    tick={{ fill: CHART_COLORS.muted }}
                   />
                   <YAxis
                     fontSize={10}
                     tickLine={false}
                     axisLine={false}
-                    tick={{ fill: "#a9abb3" }}
+                    tick={{ fill: CHART_COLORS.muted }}
                     tickFormatter={(v) => v >= 1000 ? `${(v / 1000).toFixed(0)}K` : String(v)}
                     width={36}
                   />
                   <Tooltip
-                    contentStyle={{ backgroundColor: "#1c2028", border: "1px solid rgba(69,72,79,0.4)", borderRadius: "8px", fontSize: "12px" }}
-                    labelStyle={{ color: "#ecedf6" }}
-                    cursor={{ fill: "rgba(173,163,255,0.04)" }}
+                    contentStyle={{
+                      backgroundColor: CHART_COLORS.tooltipBg,
+                      border: `1px solid ${CHART_COLORS.tooltipBorder}`,
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                    }}
+                    labelStyle={{ color: CHART_COLORS.tooltipLabel }}
+                    cursor={{ fill: CHART_COLORS.primary, fillOpacity: 0.08 }}
                   />
-                  <Bar dataKey="cold" stackId="a" fill="#45f2b9" name="Cold Path" />
-                  <Bar dataKey="hot" stackId="a" fill="#ada3ff" name="Hot Path" />
-                  <Bar dataKey="dlq" stackId="a" fill="#ff6e84" radius={[2, 2, 0, 0]} name="DLQ" />
+                  <Bar dataKey="cold" stackId="a" fill={CHART_COLORS.secondary} name="Cold Path" />
+                  <Bar dataKey="hot" stackId="a" fill={CHART_COLORS.primary} name="Hot Path" />
+                  <Bar dataKey="dlq" stackId="a" fill={CHART_COLORS.destructive} radius={[2, 2, 0, 0]} name="DLQ" />
                 </BarChart>
               </ResponsiveContainer>            </CardContent>
           </Card>

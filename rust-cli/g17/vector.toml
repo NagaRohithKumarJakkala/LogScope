@@ -15,7 +15,7 @@ playground = false
 
 [sources.syslog]
 type = "syslog"
-address = "0.0.0.0:5140"
+address = "0.0.0.0:15140"
 mode = "tcp"
 [sources.internal_metrics]
 type = "internal_metrics"

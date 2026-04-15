@@ -1,4 +1,5 @@
 use anyhow::Result;
+use std::env;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,6 +31,9 @@ pub fn run() -> Result<()> {
 //////////////////////////////////////////////////////////
 
 fn send_http(log: &str) -> Result<()> {
+    let test_http_port = env::var("G17_TEST_HTTP_PORT").unwrap_or_else(|_| "19001".to_string());
+    let endpoint = format!("http://localhost:{}", test_http_port);
+
     let output = Command::new("curl")
         .args([
             "-sS",
@@ -38,7 +42,7 @@ fn send_http(log: &str) -> Result<()> {
             "-w",
             "%{http_code}",
             "-X", "POST",
-            "http://localhost:9000",
+            &endpoint,
             "-H", "Content-Type: application/json",
             "-d", log,
         ])

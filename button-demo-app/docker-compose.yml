@@ -1,0 +1,22 @@
+services:
+  button-demo-app:
+    image: node:20-alpine
+    container_name: button-demo-app
+    working_dir: /app
+    command: sh -c "npm install && npm run dev"
+    ports:
+      - "5173:5173"
+      - "3001:3001"
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    logging:
+      driver: syslog
+      options:
+        syslog-address: ${SYSLOG_ADDRESS:-tcp://localhost:15140}
+        tag: button-demo-app
+    volumes:
+      - ./:/app
+      - button_demo_app_node_modules:/app/node_modules
+
+volumes:
+  button_demo_app_node_modules:

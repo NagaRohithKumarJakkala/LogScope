@@ -235,9 +235,13 @@ if exists(.level) {
 .category     = "legacy-application"
 .signal_type  = "log"
 
-# Safely map service if it exists
-if exists(.service) {
-  .service_name = to_string!(.service)
+# Safely map service identity from common legacy/syslog fields
+if exists(.service) && !is_null(.service) {
+    .service_name = to_string!(.service)
+} else if exists(.appname) && !is_null(.appname) {
+    .service_name = to_string!(.appname)
+} else if exists(.program) && !is_null(.program) {
+    .service_name = to_string!(.program)
 }
 "#.to_string()
 }
@@ -290,6 +294,10 @@ if !exists(.service_name) || is_null(.service_name) {
         .service_name = to_string!(.resource.service_name)
     } else if exists(.service) && !is_null(.service) {
         .service_name = to_string!(.service)
+    } else if exists(.appname) && !is_null(.appname) {
+        .service_name = to_string!(.appname)
+    } else if exists(.program) && !is_null(.program) {
+        .service_name = to_string!(.program)
     } else {
         .service_name = "unknown"
     }
@@ -848,11 +856,20 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
 //////////////////////////////////////////////////////////
 
 pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
+    fn host_port_for(container_port: u16) -> u16 {
+        match container_port {
+            // Avoid conflicts with existing workspace stacks.
+            5140 => 15140,
+            8686 => 18686,
+            _ => container_port,
+        }
+    }
+
     let mut ports = BTreeSet::new();
 
-    ports.insert("\"8686:8686\"".to_string());
+    ports.insert("\"18686:8686\"".to_string());
     // Always expose test HTTP ingress used by `g17 test`.
-    ports.insert("\"9000:9000\"".to_string());
+    ports.insert("\"19001:9000\"".to_string());
 
     for source in &cfg.sources {
         match source {
@@ -861,14 +878,14 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
                 http_port,
             } => {
                 if let Some(port) = grpc_port {
-                    ports.insert(format!("\"{}:{}\"", port, port));
+                    ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
                 }
                 if let Some(port) = http_port {
-                    ports.insert(format!("\"{}:{}\"", port, port));
+                    ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
                 }
             }
             Source::Syslog { port } => {
-                ports.insert(format!("\"{}:{}\"", port, port));
+                ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
             }
             _ => {}
         }

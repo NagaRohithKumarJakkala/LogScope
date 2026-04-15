@@ -207,17 +207,23 @@ async fn ws_handler(ws: WebSocketUpgrade) -> impl axum::response::IntoResponse {
 async fn handle_socket(mut socket: WebSocket) {
   let base_dir = env!("CARGO_MANIFEST_DIR");
   let src_dir = format!("{}/src", base_dir);
+  let debug_dir = format!("{}/target/debug", base_dir);
 
   let command = format!(
-    "if (cd \"{}\" && docker compose ps --services --status running | grep -qx vector); then \
+    "container=$(docker ps --filter label=com.docker.compose.service=vector --format '{{{{.Names}}}}' | head -n1); \
+     if [ -n \"$container\" ]; then \
+       docker logs -f \"$container\" 2>&1; \
+     elif (cd \"{}\" && docker compose ps --services --status running | grep -qx vector); then \
+       cd \"{}\" && docker compose logs -f vector 2>&1; \
+     elif (cd \"{}\" && docker compose ps --services --status running | grep -qx vector); then \
        cd \"{}\" && docker compose logs -f vector 2>&1; \
      elif (cd \"{}\" && docker compose ps --services --status running | grep -qx vector); then \
        cd \"{}\" && docker compose logs -f vector 2>&1; \
      else \
-       echo 'dashboard stream error: no running vector compose service found in g17 or g17/src'; \
+       echo 'dashboard stream error: no running vector compose service found (checked docker ps label and compose dirs: g17, g17/src, g17/target/debug)'; \
        exit 1; \
      fi",
-    base_dir, base_dir, src_dir, src_dir
+    base_dir, base_dir, src_dir, src_dir, debug_dir, debug_dir
   );
 
   let spawn_result = Command::new("sh")

@@ -9,9 +9,9 @@ services:
         extra_hosts:
             - "host.docker.internal:host-gateway"
         ports:
-          - "5140:5140"
-          - "8686:8686"
-          - "9000:9000"
+            - "15140:5140"
+            - "18686:8686"
+            - "19001:9000"
         command:
             - "--config"
             - "/etc/vector/vector.toml"

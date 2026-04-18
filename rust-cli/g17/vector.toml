@@ -15,7 +15,7 @@ playground = false
 
 [sources.syslog]
 type = "syslog"
-address = "0.0.0.0:5140"
+address = "0.0.0.0:15140"
 mode = "tcp"
 [sources.internal_metrics]
 type = "internal_metrics"
@@ -56,9 +56,13 @@ if exists(.level) {
 .category     = "legacy-application"
 .signal_type  = "log"
 
-# Safely map service if it exists
-if exists(.service) {
-  .service_name = to_string!(.service)
+# Safely map service identity from common legacy/syslog fields
+if exists(.service) && !is_null(.service) {
+    .service_name = to_string!(.service)
+} else if exists(.appname) && !is_null(.appname) {
+    .service_name = to_string!(.appname)
+} else if exists(.program) && !is_null(.program) {
+    .service_name = to_string!(.program)
 }
 
 '''
@@ -109,6 +113,10 @@ if !exists(.service_name) || is_null(.service_name) {
         .service_name = to_string!(.resource.service_name)
     } else if exists(.service) && !is_null(.service) {
         .service_name = to_string!(.service)
+    } else if exists(.appname) && !is_null(.appname) {
+        .service_name = to_string!(.appname)
+    } else if exists(.program) && !is_null(.program) {
+        .service_name = to_string!(.program)
     } else {
         .service_name = "unknown"
     }
@@ -408,7 +416,7 @@ if match(body_str, r'(?i)(device_id|device|uuid)') {
 [sinks.http_0]
 type = "http"
 inputs = ["t2_masking"]
-uri = "http://host.docker.internal:8000"
+uri = "http://host.docker.internal:8687"
 method = "post"
 encoding.codec = "json"
 

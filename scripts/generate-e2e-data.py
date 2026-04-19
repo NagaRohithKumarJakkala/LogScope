@@ -35,8 +35,8 @@ except ImportError:
 # ── Endpoints ──
 EDGE_OTLP_HTTP = "http://localhost:4318/v1/logs"
 EDGE_HTTP_JSON = "http://localhost:4317"
-AGGREGATOR_HTTP = "http://localhost:8687"
-CLICKHOUSE_URL = "http://localhost:8123"
+AGGREGATOR_HTTP = "http://localhost:15005"
+CLICKHOUSE_URL = "http://localhost:15011"
 PORTAL_URL = "http://localhost:7000"
 
 # ── Data Templates ──

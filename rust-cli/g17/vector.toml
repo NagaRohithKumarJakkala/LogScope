@@ -416,7 +416,7 @@ if match(body_str, r'(?i)(device_id|device|uuid)') {
 [sinks.http_0]
 type = "http"
 inputs = ["t2_masking"]
-uri = "http://host.docker.internal:8687"
+uri = "http://host.docker.internal:15005"
 method = "post"
 encoding.codec = "json"
 

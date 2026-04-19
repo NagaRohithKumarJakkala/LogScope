@@ -24,8 +24,10 @@ export default function LiveTailPage() {
   const [isPaused, setIsPaused] = useState(false)
   const [dataSource, setDataSource] = useState<"live" | "mock" | null>(null)
   const [availableServices, setAvailableServices] = useState<string[]>([])
+  const [lastRefreshAt, setLastRefreshAt] = useState<Date | null>(null)
   const intervalRef = useRef<NodeJS.Timeout | null>(null)
   const seenIdsRef = useRef(new Set<string>())
+  const cursorRef = useRef<string | undefined>(undefined)
   const { tenantId } = useTenant()
 
   const levelFilter = filters.find((f) => f.label === "Level")?.value || ""
@@ -33,8 +35,15 @@ export default function LiveTailPage() {
 
   const pollLogs = useCallback(async () => {
     try {
-      const result = await fetchLiveLogs({ level: levelFilter || undefined, service: serviceFilter || undefined })
+      const result = await fetchLiveLogs({
+        since: cursorRef.current,
+        level: levelFilter || undefined,
+        service: serviceFilter || undefined,
+      })
       setDataSource(result.source)
+      if (result.data.cursor) {
+        cursorRef.current = result.data.cursor
+      }
       const newLogs = result.data.logs.filter((l: LogEntry) => !seenIdsRef.current.has(l.id))
       if (newLogs.length > 0) {
         for (const log of newLogs) seenIdsRef.current.add(log.id)
@@ -46,6 +55,7 @@ export default function LiveTailPage() {
           return Array.from(set).sort()
         })
       }
+      setLastRefreshAt(new Date())
     } catch {
       setDataSource(null)
     }
@@ -54,6 +64,7 @@ export default function LiveTailPage() {
   // Clear log buffer when filters change so old results don't persist
   useEffect(() => {
     seenIdsRef.current.clear()
+    cursorRef.current = undefined
     setLogs([])
   }, [pollLogs])
 
@@ -175,6 +186,11 @@ export default function LiveTailPage() {
           </div>
           <div className="text-xs text-muted-foreground font-mono tabular-nums flex items-center gap-2">
             <DataSourceBadge source={dataSource} />
+            {lastRefreshAt && (
+              <span>
+                Updated {lastRefreshAt.toLocaleTimeString([], { hour12: false })}
+              </span>
+            )}
             {displayLogs.length} logs displayed
           </div>
         </div>

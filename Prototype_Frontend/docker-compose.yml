@@ -6,7 +6,7 @@ services:
     container_name: idop-prototype-frontend
     restart: unless-stopped
     ports:
-      - "${PROTOTYPE_FRONTEND_PORT:-4000}:4000"
+      - "${PROTOTYPE_FRONTEND_PORT:-15000}:4000"
     environment:
       NODE_ENV: production
       PORT: 4000

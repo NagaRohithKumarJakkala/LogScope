@@ -427,7 +427,7 @@ pub fn run() -> Result<()> {
         let endpoint: String = Input::new()
             .with_prompt("Endpoint")
             .default(if protocols[p_idx] == "http" {
-                "http://host.docker.internal:8000/logs".into()
+                "http://host.docker.internal:15005".into()
             } else {
                 "http://localhost:3100".into()
             })

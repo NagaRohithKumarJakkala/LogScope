@@ -36,7 +36,7 @@ from conftest import (
 )
 
 # ── Constants ──
-VECTOR_HTTP_INGEST_URL = os.getenv("VECTOR_HTTP_INGEST_URL", "http://localhost:8687")
+VECTOR_HTTP_INGEST_URL = os.getenv("VECTOR_HTTP_INGEST_URL", "http://localhost:15005")
 SMALL_BATCH      = 100
 MEDIUM_BATCH     = 1_000
 LARGE_BATCH      = 5_000

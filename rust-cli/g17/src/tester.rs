@@ -31,7 +31,7 @@ pub fn run() -> Result<()> {
 //////////////////////////////////////////////////////////
 
 fn send_http(log: &str) -> Result<()> {
-    let test_http_port = env::var("G17_TEST_HTTP_PORT").unwrap_or_else(|_| "19001".to_string());
+    let test_http_port = env::var("G17_TEST_HTTP_PORT").unwrap_or_else(|_| "15017".to_string());
     let endpoint = format!("http://localhost:{}", test_http_port);
 
     let output = Command::new("curl")

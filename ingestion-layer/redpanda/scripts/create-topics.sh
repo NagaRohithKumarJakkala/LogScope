@@ -11,7 +11,7 @@
 # ─────────────────────────────────────────────────────────────
 set -euo pipefail
 
-BROKER="${REDPANDA_BROKER:-localhost:19092}"
+BROKER="${REDPANDA_BROKER:-localhost:15006}"
 REPLICATION="${REPLICATION_FACTOR:-1}"
 
 echo "==> Creating Redpanda topics on ${BROKER}..."

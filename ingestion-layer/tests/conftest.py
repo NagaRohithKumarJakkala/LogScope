@@ -12,13 +12,13 @@ import requests
 
 
 # ── Service URLs (from docker-compose) ──
-VECTOR_AGG_URL = os.getenv("VECTOR_AGG_URL", "http://localhost:8687")
-REDPANDA_BROKER = os.getenv("REDPANDA_BROKER", "localhost:19092")
-REDPANDA_ADMIN_URL = os.getenv("REDPANDA_ADMIN_URL", "http://localhost:9644")
-CLICKHOUSE_URL = os.getenv("CLICKHOUSE_URL", "http://localhost:8123")
+VECTOR_AGG_URL = os.getenv("VECTOR_AGG_URL", "http://localhost:15005")
+REDPANDA_BROKER = os.getenv("REDPANDA_BROKER", "localhost:15006")
+REDPANDA_ADMIN_URL = os.getenv("REDPANDA_ADMIN_URL", "http://localhost:15009")
+CLICKHOUSE_URL = os.getenv("CLICKHOUSE_URL", "http://localhost:15011")
 CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
 CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "changeme")
-FLINK_URL = os.getenv("FLINK_URL", "http://localhost:8081")
+FLINK_URL = os.getenv("FLINK_URL", "http://localhost:15013")
 
 
 def wait_for_service(url, timeout=60, interval=2):

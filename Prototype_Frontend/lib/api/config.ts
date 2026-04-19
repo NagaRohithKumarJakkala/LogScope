@@ -1,16 +1,16 @@
 // Backend service endpoints — server-side only (used by API routes)
 // Configured via environment variables, defaults match ingestion-layer docker-compose ports
 
-export const CLICKHOUSE_URL = process.env.CLICKHOUSE_URL || "http://localhost:8123"
+export const CLICKHOUSE_URL = process.env.CLICKHOUSE_URL || "http://localhost:15011"
 export const CLICKHOUSE_USER = process.env.CLICKHOUSE_USER || "default"
 export const CLICKHOUSE_PASSWORD = process.env.CLICKHOUSE_PASSWORD || "changeme"
-export const PROMETHEUS_URL = process.env.PROMETHEUS_URL || "http://localhost:9090"
-export const ALERTMANAGER_URL = process.env.ALERTMANAGER_URL || "http://localhost:9093"
-export const VECTOR_HEALTH_URL = process.env.VECTOR_HEALTH_URL || "http://localhost:18686"
-export const FLINK_URL = process.env.FLINK_URL || "http://localhost:8081"
-export const ENVOY_ADMIN_URL = process.env.ENVOY_ADMIN_URL || "http://localhost:9901"
-export const REDPANDA_ADMIN_URL = process.env.REDPANDA_ADMIN_URL || "http://localhost:9644"
-export const GRAFANA_URL = process.env.GRAFANA_URL || "http://localhost:3000"
+export const PROMETHEUS_URL = process.env.PROMETHEUS_URL || "http://localhost:15014"
+export const ALERTMANAGER_URL = process.env.ALERTMANAGER_URL || "http://localhost:15016"
+export const VECTOR_HEALTH_URL = process.env.VECTOR_HEALTH_URL || "http://localhost:15003"
+export const FLINK_URL = process.env.FLINK_URL || "http://localhost:15013"
+export const ENVOY_ADMIN_URL = process.env.ENVOY_ADMIN_URL || "http://localhost:15002"
+export const REDPANDA_ADMIN_URL = process.env.REDPANDA_ADMIN_URL || "http://localhost:15009"
+export const GRAFANA_URL = process.env.GRAFANA_URL || "http://localhost:15015"
 
 export const QUERY_TIMEOUT = 5000
 export const HEALTH_TIMEOUT = 2000

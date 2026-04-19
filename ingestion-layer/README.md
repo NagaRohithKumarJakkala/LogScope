@@ -150,14 +150,22 @@ make test
 
 | Service | Port | URL |
 |---------|------|-----|
-| Envoy (ingress) | 10000 | `http://localhost:10000` |
-| Vector Aggregator API | 8686 | `http://localhost:8686` |
-| Redpanda Kafka | 19092 | `localhost:19092` |
-| Redpanda Console | 8080 | `http://localhost:8080` |
-| ClickHouse HTTP | 8123 | `http://localhost:8123` |
-| Flink Web UI | 8081 | `http://localhost:8081` |
-| Prometheus | 9090 | `http://localhost:9090` |
-| Grafana | 3000 | `http://localhost:3000` |
+| Envoy (ingress) | 15001 | `http://localhost:15001` |
+| Envoy Admin | 15002 | `http://localhost:15002` |
+| Vector Aggregator API | 15003 | `http://localhost:15003` |
+| Vector OTLP gRPC | 15004 | `localhost:15004` |
+| Vector HTTP ingest | 15005 | `http://localhost:15005` |
+| Redpanda Kafka | 15006 | `localhost:15006` |
+| Redpanda Pandaproxy | 15007 | `http://localhost:15007` |
+| Redpanda Schema Registry | 15008 | `http://localhost:15008` |
+| Redpanda Admin | 15009 | `http://localhost:15009` |
+| Redpanda Console | 15010 | `http://localhost:15010` |
+| ClickHouse HTTP | 15011 | `http://localhost:15011` |
+| ClickHouse Native | 15012 | `localhost:15012` |
+| Flink Web UI | 15013 | `http://localhost:15013` |
+| Prometheus | 15014 | `http://localhost:15014` |
+| Grafana | 15015 | `http://localhost:15015` |
+| Alertmanager | 15016 | `http://localhost:15016` |
 
 ## Architecture Improvements Over Original Design
 

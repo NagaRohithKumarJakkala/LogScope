@@ -7,7 +7,7 @@ ifeq ($(OS),Windows_NT)
 endif
 
 FLINK_JAR_PATH ?= /opt/flink/usrlib/ingestion-hot-path-1.0.0.jar
-FLINK_API_URL ?= http://localhost:8081
+FLINK_API_URL ?= http://localhost:15013
 FLINK_DEPLOY_WAIT_SECONDS ?= 30
 
 # added for windows

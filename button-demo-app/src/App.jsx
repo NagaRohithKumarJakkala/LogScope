@@ -1,5 +1,13 @@
 import { useMemo, useState } from "react";
 
+function generateLogId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function App() {
   const [logs, setLogs] = useState([]);
   const [status, setStatus] = useState("Waiting for log events...");
@@ -33,7 +41,7 @@ function App() {
 
       const data = await response.json();
       const entry = {
-        id: crypto.randomUUID(),
+        id: generateLogId(),
         level,
         message,
         timestamp: data.timestamp || new Date().toISOString()

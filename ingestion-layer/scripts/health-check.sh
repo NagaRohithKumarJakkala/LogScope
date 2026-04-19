@@ -1,4 +1,4 @@
-﻿#!/bin/bash
+#!/bin/bash
 # ─────────────────────────────────────────────────────────────
 # Health Check Script for IDOP Ingestion Layer
 # ─────────────────────────────────────────────────────────────
@@ -32,30 +32,30 @@ echo ""
 failures=0
 
 echo "── Envoy Load Balancer ──"
-check_service "Envoy Admin" "http://localhost:9901/ready" || ((failures++))
+check_service "Envoy Admin" "http://localhost:15002/ready" || ((failures++))
 
 echo ""
 echo "── Vector Aggregator ──"
-check_service "Vector Health" "http://localhost:8686/health" || ((failures++))   # FIX: was 8687 — /health is on Vector API port 8686
+check_service "Vector Health" "http://localhost:15003/health" || ((failures++))
 
 echo ""
 echo "── Redpanda ──"
-check_service "Redpanda Admin" "http://localhost:9644/v1/cluster/health_overview" || ((failures++))
-check_service "Schema Registry" "http://localhost:18081/subjects" || ((failures++))
+check_service "Redpanda Admin" "http://localhost:15009/v1/cluster/health_overview" || ((failures++))
+check_service "Schema Registry" "http://localhost:15008/subjects" || ((failures++))
 
 echo ""
 echo "── ClickHouse ──"
-check_service "ClickHouse HTTP" "http://localhost:8123/ping" || ((failures++))
+check_service "ClickHouse HTTP" "http://localhost:15011/ping" || ((failures++))
 
 echo ""
 echo "── Apache Flink ──"
-check_service "Flink Web UI" "http://localhost:8081/overview" || ((failures++))
+check_service "Flink Web UI" "http://localhost:15013/overview" || ((failures++))
 
 echo ""
 echo "── Monitoring ──"
-check_service "Prometheus" "http://localhost:9090/-/healthy" || ((failures++))
-check_service "Grafana" "http://localhost:3000/api/health" || ((failures++))
-check_service "Alertmanager" "http://localhost:9093/-/healthy" || ((failures++))
+check_service "Prometheus" "http://localhost:15014/-/healthy" || ((failures++))
+check_service "Grafana" "http://localhost:15015/api/health" || ((failures++))
+check_service "Alertmanager" "http://localhost:15016/-/healthy" || ((failures++))
 
 echo ""
 if [ $failures -gt 0 ]; then

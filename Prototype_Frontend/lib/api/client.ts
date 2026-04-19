@@ -33,6 +33,7 @@ export interface LogsResponse {
   total: number
   limit?: number
   offset?: number
+  cursor?: string
 }
 
 export interface HistogramData {
@@ -136,7 +137,9 @@ async function apiFetch<T>(path: string, params?: Record<string, string>): Promi
       if (v) url.searchParams.set(k, v)
     }
   }
-  const res = await fetch(url.toString())
+  const res = await fetch(url.toString(), {
+    cache: "no-store",
+  })
   if (!res.ok) throw new Error(`API ${res.status}: ${path}`)
   return res.json()
 }
@@ -197,7 +200,7 @@ export async function fetchHealth(): Promise<ApiResponse<HealthStatus>> {
 }
 
 export async function fetchTenants(): Promise<ApiResponse<string[]>> {
-  const res = await fetch("/api/tenants")
+  const res = await fetch("/api/tenants", { cache: "no-store" })
   if (!res.ok) throw new Error(`API ${res.status}: /api/tenants`)
   return res.json()
 }

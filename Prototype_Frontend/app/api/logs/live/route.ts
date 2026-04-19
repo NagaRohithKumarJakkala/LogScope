@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     const conditions = [
       since
         ? `timestamp > parseDateTimeBestEffort('${since.replace(/'/g, "")}') AND ${tc}`
-        : `timestamp > now() - INTERVAL 30 SECOND AND ${tc}`,
+        : `timestamp > now() - INTERVAL 5 MINUTE AND ${tc}`,
     ]
 
     if (level) {
@@ -42,6 +42,7 @@ export async function GET(request: Request) {
       SELECT
         trace_id,
         span_id,
+        formatDateTime(timestamp, '%Y-%m-%dT%H:%i:%S.%fZ', 'UTC') as cursor,
         formatDateTime(timestamp, '%Y-%m-%dT%H:%i:%S.%f', 'Asia/Kolkata') as ts,
         service_name,
         severity_text,
@@ -78,7 +79,11 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       source: "live",
-      data: { logs, total: logs.length },
+      data: {
+        logs,
+        total: logs.length,
+        cursor: (result.data as any[])[0]?.cursor,
+      },
     })
   } catch (err) {
     return apiUpstreamError("Live logs API", err)

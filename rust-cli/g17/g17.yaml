@@ -1,4 +1,3 @@
-
 project: g17
 sources:
 - type: syslog
@@ -6,7 +5,7 @@ sources:
 transforms:
   pii_masking: true
 sinks:
-- endpoint: http://host.docker.internal:8687
+- endpoint: http://host.docker.internal:15005
   protocol: http
   filter: null
   route: null

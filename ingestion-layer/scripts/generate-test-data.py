@@ -22,9 +22,9 @@ import uuid
 from datetime import datetime, timezone
 
 # ── Configuration ──
-VECTOR_HTTP_URL = "http://localhost:8687"
-ENVOY_URL = "http://localhost:10000"
-REDPANDA_BROKER = "localhost:19092"
+VECTOR_HTTP_URL = "http://localhost:15005"
+ENVOY_URL = "http://localhost:15001"
+REDPANDA_BROKER = "localhost:15006"
 
 SERVICES = [
     "api-gateway", "user-service", "order-service",

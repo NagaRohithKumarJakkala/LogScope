@@ -6,6 +6,7 @@ pub fn validate(cfg: &Config) -> Result<()> {
     validate_sources(cfg)?;
     validate_routes(cfg)?;
     validate_sinks(cfg)?;
+    validate_vm_monitoring(cfg)?;
     Ok(())
 }
 
@@ -89,6 +90,19 @@ fn validate_sinks(cfg: &Config) -> Result<()> {
     for (i, sink) in cfg.sinks.iter().enumerate() {
         validate_sink_protocol(i, sink)?;
         validate_sink_route(i, sink, &route_names)?;
+    }
+
+    Ok(())
+}
+
+fn validate_vm_monitoring(cfg: &Config) -> Result<()> {
+    if let Some(vm_cfg) = &cfg.vm_monitoring {
+        if vm_cfg.enabled {
+            let interval = vm_cfg.heartbeat_interval_secs.unwrap_or(30);
+            if interval == 0 {
+                bail!("vm_monitoring.heartbeat_interval_secs must be > 0");
+            }
+        }
     }
 
     Ok(())

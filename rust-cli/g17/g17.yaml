@@ -1,7 +1,8 @@
 project: g17
 sources:
-- type: syslog
-  port: 15140
+- type: file
+  path: /home/rohith/SWE_Final_Collection_Layer_G17/access.log
+  read_from: beginning
 transforms:
   pii_masking: true
 sinks:
@@ -21,3 +22,4 @@ buffer:
   timeout_secs: 1
   retry_attempts: 10
   retry_backoff_secs: 1
+vm_monitoring: null

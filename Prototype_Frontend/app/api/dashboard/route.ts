@@ -66,7 +66,7 @@ export async function GET(request: Request) {
     : 24
 
   try {
-    const [statsResult, throughputResult, redMetrics, healthResults, prevStatsResult, activityResult] =
+    const [statsResult, throughputResult, redMetrics, vmHealthResult, healthResults, prevStatsResult, activityResult] =
       await Promise.all([
         queryClickHouse(`
           SELECT
@@ -101,6 +101,27 @@ export async function GET(request: Request) {
           GROUP BY service_name
           ORDER BY total_requests DESC
           LIMIT 10
+        `),
+        queryClickHouse(`
+          SELECT
+            host_name as name,
+            any(environment) as environment,
+            count() as observed_events,
+            formatDateTime(max(timestamp), '%H:%i:%S', 'Asia/Kolkata') as last_seen,
+            dateDiff('second', max(timestamp), now()) as age_seconds,
+            if(
+              dateDiff('second', max(timestamp), now()) <= 90,
+              'up',
+              if(dateDiff('second', max(timestamp), now()) <= 300, 'degraded', 'down')
+            ) as state
+          FROM telemetry.logs
+          WHERE timestamp > now() - INTERVAL ${interval}
+            AND ${tc}
+            AND host_name != ''
+            AND host_name != 'unknown'
+          GROUP BY host_name
+          ORDER BY max(timestamp) DESC
+          LIMIT 12
         `),
         checkAllServices(),
         // Previous period for trend computation
@@ -202,6 +223,15 @@ export async function GET(request: Request) {
       latency: Math.round(Number(r.p95_latency || r.avg_latency || 0)),
     }))
 
+    const vmHealth = (vmHealthResult.data as any[]).map((r) => ({
+      name: r.name,
+      environment: r.environment || "unknown",
+      state: (r.state || "down") as "up" | "degraded" | "down",
+      lastSeen: r.last_seen || "unknown",
+      ageSeconds: Number(r.age_seconds || 0),
+      observedEvents: Number(r.observed_events || 0),
+    }))
+
     // Build activity feed: real events from ClickHouse + health check summary
     const recentActivity: { time: string; event: string; type: "success" | "error" | "info" }[] = []
 
@@ -235,6 +265,28 @@ export async function GET(request: Request) {
       })
     }
 
+    const downVMs = vmHealth.filter((vm) => vm.state === "down")
+    const degradedVMs = vmHealth.filter((vm) => vm.state === "degraded")
+    if (downVMs.length > 0) {
+      recentActivity.push({
+        time: "just now",
+        event: `${downVMs.length} VM(s) missed heartbeats: ${downVMs.map((vm) => vm.name).join(", ")}`,
+        type: "error",
+      })
+    } else if (degradedVMs.length > 0) {
+      recentActivity.push({
+        time: "just now",
+        event: `${degradedVMs.length} VM(s) are stale: ${degradedVMs.map((vm) => vm.name).join(", ")}`,
+        type: "info",
+      })
+    } else if (vmHealth.length > 0) {
+      recentActivity.push({
+        time: "just now",
+        event: `All ${vmHealth.length} VM heartbeat checks are fresh`,
+        type: "success",
+      })
+    }
+
     // Pad to at least 4 items if ClickHouse had no recent errors
     if (recentActivity.length < 3 && totalLogs > 0) {
       recentActivity.push({
@@ -246,7 +298,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       source: "live",
-      data: { stats, throughput, serviceHealth, recentActivity },
+      data: { stats, throughput, serviceHealth, vmHealth, recentActivity },
     })
   } catch (err) {
     return apiUpstreamError("Dashboard API", err)

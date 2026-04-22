@@ -1,9 +1,13 @@
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(name = "g17")]
 #[command(about = "Universal log pipeline CLI")]
 pub struct Cli {
+    #[arg(long, global = true, value_name = "DIR", help = "Run the command in this project directory instead of the current one")]
+    pub project_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -42,6 +46,7 @@ mod tests {
         let args = vec!["g17", "init"];
         let cli = Cli::try_parse_from(args).expect("Failed to parse init command");
 
+        assert!(cli.project_dir.is_none());
         match cli.command {
             Commands::Init => {},
             _ => panic!("Expected Init command"),
@@ -53,6 +58,19 @@ mod tests {
         let args = vec!["g17", "generate"];
         let cli = Cli::try_parse_from(args).expect("Failed to parse generate command");
 
+        assert!(cli.project_dir.is_none());
+        match cli.command {
+            Commands::Generate => {},
+            _ => panic!("Expected Generate command"),
+        }
+    }
+
+    #[test]
+    fn test_cli_project_dir_flag_parsing() {
+        let args = vec!["g17", "--project-dir", "/tmp/my-project", "generate"];
+        let cli = Cli::try_parse_from(args).expect("Failed to parse project dir flag");
+
+        assert_eq!(cli.project_dir.as_deref(), Some(std::path::Path::new("/tmp/my-project")));
         match cli.command {
             Commands::Generate => {},
             _ => panic!("Expected Generate command"),

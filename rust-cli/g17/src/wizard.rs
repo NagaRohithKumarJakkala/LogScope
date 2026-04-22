@@ -1,174 +1,8 @@
-use crate::config::{BufferConfig, Config, Resources, Route, Sink, Source, Transforms};
+use crate::config::{BufferConfig, Config, Resources, Route, Sink, Source, TLSConfig, Transforms, VMMonitoring};
 use crate::generator;
 use anyhow::Result;
 use dialoguer::{Input, Select, Confirm};
-use std::collections::HashSet;
 use std::path::Path;
-use std::process::Command;
-
-fn detect_used_ports() -> HashSet<u16> {
-    let mut used = HashSet::new();
-
-    let output = Command::new("ss").args(["-ltnuH"]).output();
-    if let Ok(out) = output {
-        let text = String::from_utf8_lossy(&out.stdout);
-
-        for line in text.lines() {
-            for part in line.split_whitespace() {
-                if let Some((_, p)) = part.rsplit_once(':') {
-                    if let Ok(port) = p.parse::<u16>() {
-                        used.insert(port);
-                    }
-                }
-            }
-        }
-    }
-
-    used
-}
-
-fn first_available_port(preferred: u16, used: &HashSet<u16>) -> u16 {
-    if !used.contains(&preferred) {
-        return preferred;
-    }
-
-    let mut candidate = preferred.saturating_add(1);
-    while candidate < u16::MAX {
-        if !used.contains(&candidate) {
-            return candidate;
-        }
-        candidate = candidate.saturating_add(1);
-    }
-
-    preferred
-}
-
-fn suggest_otel_ports(used: &HashSet<u16>) -> (u16, u16) {
-    let grpc = first_available_port(4317, used);
-    let mut reserved = HashSet::new();
-    reserved.insert(grpc);
-    let http = next_available_port(4318, used, &reserved);
-    (grpc, http)
-}
-
-fn next_available_port(start: u16, used: &HashSet<u16>, reserved: &HashSet<u16>) -> u16 {
-    let mut candidate = start;
-
-    while candidate < u16::MAX {
-        if !used.contains(&candidate) && !reserved.contains(&candidate) {
-            return candidate;
-        }
-        candidate = candidate.saturating_add(1);
-    }
-
-    start
-}
-
-fn validate_source_ports_with_prompt<F>(sources: &mut [Source], prompt: F) -> Result<()>
-where
-    F: Fn(&str, u16, u16) -> Result<bool>,
-{
-    let used_ports = detect_used_ports();
-    let mut reserved_ports = HashSet::new();
-
-    for source in sources.iter_mut() {
-        match source {
-            Source::OTel {
-                grpc_port,
-                http_port,
-            } => {
-                if let Some(current) = grpc_port {
-                    let busy = used_ports.contains(current) || reserved_ports.contains(current);
-                    if busy {
-                        let suggested = next_available_port(current.saturating_add(1), &used_ports, &reserved_ports);
-                        let use_suggested = prompt("OTEL gRPC", *current, suggested)?;
-
-                        if use_suggested {
-                            *grpc_port = Some(suggested);
-                        }
-                    }
-                }
-
-                if let Some(p) = grpc_port {
-                    reserved_ports.insert(*p);
-                }
-
-                if let Some(current) = http_port {
-                    let busy = used_ports.contains(current) || reserved_ports.contains(current);
-                    if busy {
-                        let suggested = next_available_port(current.saturating_add(1), &used_ports, &reserved_ports);
-                        let use_suggested = prompt("OTEL HTTP", *current, suggested)?;
-
-                        if use_suggested {
-                            *http_port = Some(suggested);
-                        }
-                    }
-                }
-
-                if let Some(p) = http_port {
-                    reserved_ports.insert(*p);
-                }
-            }
-
-            Source::Syslog { port } => {
-                let busy = used_ports.contains(port) || reserved_ports.contains(port);
-                if busy {
-                    let suggested = next_available_port(port.saturating_add(1), &used_ports, &reserved_ports);
-                    let use_suggested = prompt("Syslog", *port, suggested)?;
-
-                    if use_suggested {
-                        *port = suggested;
-                    }
-                }
-
-                reserved_ports.insert(*port);
-            }
-
-            _ => {}
-        }
-    }
-
-    Ok(())
-}
-
-fn validate_source_ports(sources: &mut [Source]) -> Result<()> {
-    validate_source_ports_with_prompt(sources, |kind, current, suggested| {
-        Confirm::new()
-            .with_prompt(format!(
-                "{} port {} is in use. Switch to {}?",
-                kind, current, suggested
-            ))
-            .default(true)
-            .interact()
-            .map_err(Into::into)
-    })
-}
-
-fn looks_running(process: &str) -> bool {
-    let output = Command::new("pgrep").args(["-f", process]).output();
-
-    if let Ok(out) = output {
-        !out.stdout.is_empty()
-    } else {
-        false
-    }
-}
-
-fn docker_container_exists(keyword: &str) -> bool {
-    let output = Command::new("docker")
-        .args(["ps", "--format", "{{.Names}}"])
-        .output();
-
-    if let Ok(out) = output {
-        let keyword = keyword.to_lowercase();
-        let list = String::from_utf8_lossy(&out.stdout);
-        list.lines()
-            .map(|line| line.to_lowercase())
-            .any(|name| name.contains(&keyword))
-    } else {
-        false
-    }
-}
 
 fn sanitize_project_name(raw: &str) -> String {
     let mut out = String::new();
@@ -206,17 +40,86 @@ fn detect_project_name() -> (String, String) {
     ("my-project".to_string(), "using fallback default".to_string())
 }
 
+fn source_label(source: &Source) -> String {
+    match source {
+        Source::OTel { grpc_port, http_port } => format!(
+            "otel (grpc={}, http={})",
+            grpc_port.unwrap_or(4317),
+            http_port.unwrap_or(4318)
+        ),
+        Source::Nginx {
+            access_log,
+            error_log,
+        } => format!(
+            "nginx (access={}, error={})",
+            access_log
+                .as_deref()
+                .unwrap_or("/var/log/nginx/access.log"),
+            error_log.as_deref().unwrap_or("/var/log/nginx/error.log")
+        ),
+        Source::Postgres { path } => format!(
+            "postgres (path={})",
+            path.as_deref().unwrap_or("/var/log/postgresql/*.log")
+        ),
+        Source::MySql { path } => {
+            format!("mysql (path={})", path.as_deref().unwrap_or("/var/log/mysql/*.log"))
+        }
+        Source::MongoDb { path } => format!(
+            "mongodb (path={})",
+            path.as_deref().unwrap_or("/var/log/mongodb/mongod.log")
+        ),
+        Source::Redis { path } => format!(
+            "redis (path={})",
+            path.as_deref().unwrap_or("/var/log/redis/redis-server.log")
+        ),
+        Source::NodeJs { path } => format!(
+            "nodejs (path={})",
+            path.as_deref().unwrap_or("/var/log/nodejs/app.log")
+        ),
+        Source::Kafka {
+            brokers,
+            topics,
+            group_id,
+            ..
+        } => format!(
+            "kafka (brokers={}, topics={}, group={})",
+            brokers
+                .as_ref()
+                .map(|v| v.join(","))
+                .unwrap_or_else(|| "localhost:9092".to_string()),
+            topics
+                .as_ref()
+                .map(|v| v.join(","))
+                .unwrap_or_else(|| "logs".to_string()),
+            group_id.as_deref().unwrap_or("vector-consumer")
+        ),
+        Source::Elasticsearch {
+            host,
+            port,
+            index,
+            ..
+        } => format!(
+            "elasticsearch ({}:{}, index={})",
+            host.as_deref().unwrap_or("localhost"),
+            port.unwrap_or(9200),
+            index.as_deref().unwrap_or("logs-*")
+        ),
+        Source::Datadog { site, service, .. } => format!(
+            "datadog (site={}, service={})",
+            site.as_deref().unwrap_or("datadoghq.com"),
+            service.as_deref().unwrap_or("my-service")
+        ),
+        Source::File { path, read_from } => format!(
+            "file (path={}, read_from={})", 
+            path,
+            read_from.as_deref().unwrap_or("end")
+        ),
+        Source::Syslog { port } => format!("syslog (port={})", port),
+    }
+}
+
 pub fn run() -> Result<()> {
     println!("g17 Wizard\n");
-
-    let used_ports = detect_used_ports();
-    let (suggested_grpc, suggested_http) = suggest_otel_ports(&used_ports);
-    let suggested_syslog = first_available_port(5140, &used_ports);
-    println!(
-        "Detected port suggestions -> OTEL gRPC: {}, OTEL HTTP: {}, Syslog: {}",
-        suggested_grpc, suggested_http, suggested_syslog
-    );
-    println!();
 
     let (detected_project, project_reason) = detect_project_name();
     let project: String = Input::new()
@@ -232,67 +135,42 @@ pub fn run() -> Result<()> {
 
     let mut sources = Vec::new();
 
-    println!("\nSource auto-detection checks process list, Docker containers, and common log folders.");
-
-    if Confirm::new()
-        .with_prompt("Add OpenTelemetry source with suggested ports?")
-        .default(false)
-        .interact()?
-    {
-        sources.push(Source::OTel {
-            grpc_port: Some(suggested_grpc),
-            http_port: Some(suggested_http),
-        });
-        println!("Added OTel source (grpc={}, http={})", suggested_grpc, suggested_http);
-    }
-
-    let nginx_detected = looks_running("nginx")
-        || docker_container_exists("nginx")
-        || Path::new("/var/log/nginx").exists();
-    let postgres_detected = looks_running("postgres")
-        || docker_container_exists("postgres")
-        || Path::new("/var/log/postgresql").exists();
-
-    println!(
-        "Detection summary -> nginx: {}, postgres: {}",
-        if nginx_detected { "found" } else { "not found" },
-        if postgres_detected { "found" } else { "not found" }
-    );
-
-    if nginx_detected
-        && Confirm::new()
-            .with_prompt("Detected nginx environment. Add nginx source?")
-            .default(true)
-            .interact()?
-    {
-        sources.push(Source::Nginx {
-            access_log: Some("/var/log/nginx/access.log".into()),
-            error_log: Some("/var/log/nginx/error.log".into()),
-        });
-        println!("Added nginx source");
-    }
-
-    if postgres_detected
-        && Confirm::new()
-            .with_prompt("Detected postgres environment. Add postgres source?")
-            .default(true)
-            .interact()?
-    {
-        sources.push(Source::Postgres {
-            path: Some("/var/log/postgresql/*.log".into()),
-        });
-        println!("Added postgres source");
-    }
+    println!("\nChoose the sources you want to configure.");
 
     loop {
-        let items = vec!["otel", "nginx", "postgres", "file", "syslog", "done"];
-        let choice = Select::new()
-            .with_prompt("Add another source")
-            .items(&items)
-            .default(items.len() - 1)
+        let actions = vec![
+            "add source",
+            "remove last source",
+            "remove source by index",
+            "show selected sources",
+            "done",
+        ];
+
+        let action_idx = Select::new()
+            .with_prompt("Source selection")
+            .items(&actions)
+            .default(0)
             .interact()?;
 
-        match items[choice] {
+        match actions[action_idx] {
+            "add source" => {
+                let items = vec![
+                    "otel",
+                    "syslog",
+                    "file",
+                    "kafka",
+                    "elasticsearch",
+                    "datadog",
+                    "cancel",
+                ];
+
+                let choice = Select::new()
+                    .with_prompt("Select source type")
+                    .items(&items)
+                    .default(0)
+                    .interact()?;
+
+                match items[choice] {
             "otel" => {
                 if sources.iter().any(|s| matches!(s, Source::OTel { .. })) {
                     println!("OTEL source already configured. Skipping duplicate.");
@@ -301,16 +179,12 @@ pub fn run() -> Result<()> {
 
                 let grpc_port: u16 = Input::new()
                     .with_prompt("OTEL gRPC port (apps send OTLP/gRPC here)")
-                    .default(first_available_port(4317, &used_ports))
+                    .default(4317)
                     .interact_text()?;
-
-                let mut otel_reserved = HashSet::new();
-                otel_reserved.insert(grpc_port);
-                let default_http = next_available_port(4318, &used_ports, &otel_reserved);
 
                 let http_port: u16 = Input::new()
                     .with_prompt("OTEL HTTP port (apps send OTLP/HTTP here)")
-                    .default(default_http)
+                    .default(4318)
                     .interact_text()?;
 
                 sources.push(Source::OTel {
@@ -318,39 +192,89 @@ pub fn run() -> Result<()> {
                     http_port: Some(http_port),
                 });
             }
-            "nginx" => {
-                if sources.iter().any(|s| matches!(s, Source::Nginx { .. })) {
-                    println!("Nginx source already configured. Skipping duplicate.");
+            "kafka" => {
+                if sources.iter().any(|s| matches!(s, Source::Kafka { .. })) {
+                    println!("Kafka source already configured. Skipping duplicate.");
                     continue;
                 }
 
-                let access: String = Input::new()
-                    .with_prompt("Access log path")
-                    .default("/var/log/nginx/access.log".into())
+                let brokers_input: String = Input::new()
+                    .with_prompt("Kafka brokers (comma-separated)")
+                    .default("localhost:9092".into())
+                    .interact_text()?;
+                let brokers: Vec<String> = brokers_input.split(',').map(|s| s.trim().to_string()).collect();
+
+                let topics_input: String = Input::new()
+                    .with_prompt("Kafka topics (comma-separated)")
+                    .default("logs".into())
+                    .interact_text()?;
+                let topics: Vec<String> = topics_input.split(',').map(|s| s.trim().to_string()).collect();
+
+                let group_id: String = Input::new()
+                    .with_prompt("Consumer group ID")
+                    .default("vector-consumer".into())
                     .interact_text()?;
 
-                let error: String = Input::new()
-                    .with_prompt("Error log path")
-                    .default("/var/log/nginx/error.log".into())
-                    .interact_text()?;
-
-                sources.push(Source::Nginx {
-                    access_log: Some(access),
-                    error_log: Some(error),
+                sources.push(Source::Kafka {
+                    brokers: Some(brokers),
+                    topics: Some(topics),
+                    group_id: Some(group_id),
+                    auth: None,
                 });
             }
-            "postgres" => {
-                if sources.iter().any(|s| matches!(s, Source::Postgres { .. })) {
-                    println!("Postgres source already configured. Skipping duplicate.");
+            "elasticsearch" => {
+                if sources.iter().any(|s| matches!(s, Source::Elasticsearch { .. })) {
+                    println!("Elasticsearch source already configured. Skipping duplicate.");
                     continue;
                 }
 
-                let path: String = Input::new()
-                    .with_prompt("Postgres log path")
-                    .default("/var/log/postgresql/*.log".into())
+                let host: String = Input::new()
+                    .with_prompt("Elasticsearch host")
+                    .default("localhost".into())
                     .interact_text()?;
 
-                sources.push(Source::Postgres { path: Some(path) });
+                let port: u16 = Input::new()
+                    .with_prompt("Elasticsearch port")
+                    .default(9200)
+                    .interact_text()?;
+
+                let index: String = Input::new()
+                    .with_prompt("Index pattern")
+                    .default("logs-*".into())
+                    .interact_text()?;
+
+                sources.push(Source::Elasticsearch {
+                    host: Some(host),
+                    port: Some(port),
+                    index: Some(index),
+                    auth: None,
+                });
+            }
+            "datadog" => {
+                if sources.iter().any(|s| matches!(s, Source::Datadog { .. })) {
+                    println!("Datadog source already configured. Skipping duplicate.");
+                    continue;
+                }
+
+                let api_key: String = Input::new()
+                    .with_prompt("Datadog API key")
+                    .interact_text()?;
+
+                let site: String = Input::new()
+                    .with_prompt("Datadog site (datadoghq.com or datadoghq.eu)")
+                    .default("datadoghq.com".into())
+                    .interact_text()?;
+
+                let service: String = Input::new()
+                    .with_prompt("Service name")
+                    .default("my-service".into())
+                    .interact_text()?;
+
+                sources.push(Source::Datadog {
+                    api_key: Some(api_key),
+                    site: Some(site),
+                    service: Some(service),
+                });
             }
             "file" => {
                 let path: String = Input::new()
@@ -358,7 +282,17 @@ pub fn run() -> Result<()> {
                     .default("/var/log/app.log".into())
                     .interact_text()?;
 
-                sources.push(Source::File { path });
+                let read_from_options = vec!["end", "beginning"];
+                let read_from_idx = Select::new()
+                    .with_prompt("Read from (end=tail new lines, beginning=backfill entire file)")
+                    .items(&read_from_options)
+                    .default(0)
+                    .interact()?;
+
+                sources.push(Source::File { 
+                    path,
+                    read_from: Some(read_from_options[read_from_idx].to_string()),
+                });
             }
             "syslog" => {
                 if sources.iter().any(|s| matches!(s, Source::Syslog { .. })) {
@@ -368,22 +302,65 @@ pub fn run() -> Result<()> {
 
                 let port: u16 = Input::new()
                     .with_prompt("Syslog port (devices/services send syslog here)")
-                    .default(suggested_syslog)
+                    .default(5140)
                     .interact_text()?;
 
                 sources.push(Source::Syslog { port });
             }
-            "done" => break,
+            "cancel" => {}
+            _ => {}
+                }
+            }
+            "remove last source" => {
+                if let Some(removed) = sources.pop() {
+                    println!("Removed source: {}", source_label(&removed));
+                } else {
+                    println!("No sources selected yet.");
+                }
+            }
+            "remove source by index" => {
+                if sources.is_empty() {
+                    println!("No sources selected yet.");
+                    continue;
+                }
+
+                let mut selected_items: Vec<String> = sources
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, source)| format!("{}. {}", idx + 1, source_label(source)))
+                    .collect();
+                selected_items.push("cancel".to_string());
+
+                let remove_idx = Select::new()
+                    .with_prompt("Select source to remove")
+                    .items(&selected_items)
+                    .default(0)
+                    .interact()?;
+
+                if remove_idx < sources.len() {
+                    let removed = sources.remove(remove_idx);
+                    println!("Removed source: {}", source_label(&removed));
+                }
+            }
+            "show selected sources" => {
+                if sources.is_empty() {
+                    println!("No sources selected yet.");
+                } else {
+                    println!("Selected sources:");
+                    for (idx, source) in sources.iter().enumerate() {
+                        println!("  {}. {}", idx + 1, source_label(source));
+                    }
+                }
+            }
+            "done" => {
+                if sources.is_empty() {
+                    println!("Select at least one source before continuing.");
+                    continue;
+                }
+                break;
+            }
             _ => {}
         }
-    }
-
-    if sources.is_empty() {
-        println!("No sources selected. Adding default OTel source.");
-        sources.push(Source::OTel {
-            grpc_port: Some(suggested_grpc),
-            http_port: Some(suggested_http),
-        });
     }
 
     ////////////////////////////////////////////////////////
@@ -433,6 +410,52 @@ pub fn run() -> Result<()> {
             })
             .interact_text()?;
 
+        let enable_tls = Confirm::new()
+            .with_prompt("Enable TLS/mTLS for this sink?")
+            .default(endpoint.starts_with("https://"))
+            .interact()?;
+
+        let tls = if enable_tls {
+            let verify_certificate = Confirm::new()
+                .with_prompt("Verify upstream TLS certificate?")
+                .default(true)
+                .interact()?;
+
+            let ca_file: String = Input::new()
+                .with_prompt("CA file path (optional)")
+                .allow_empty(true)
+                .default("/etc/vector/certs/ca.crt".into())
+                .interact_text()?;
+
+            let crt_file: String = Input::new()
+                .with_prompt("Client cert path (optional; required for mTLS)")
+                .allow_empty(true)
+                .default("/etc/vector/certs/client.crt".into())
+                .interact_text()?;
+
+            let key_file: String = Input::new()
+                .with_prompt("Client key path (optional; required for mTLS)")
+                .allow_empty(true)
+                .default("/etc/vector/certs/client.key".into())
+                .interact_text()?;
+
+            let key_pass: String = Input::new()
+                .with_prompt("Client key password (optional)")
+                .allow_empty(true)
+                .interact_text()?;
+
+            Some(TLSConfig {
+                enabled: Some(true),
+                verify_certificate: Some(verify_certificate),
+                ca_file: (!ca_file.trim().is_empty()).then_some(ca_file),
+                crt_file: (!crt_file.trim().is_empty()).then_some(crt_file),
+                key_file: (!key_file.trim().is_empty()).then_some(key_file),
+                key_pass: (!key_pass.trim().is_empty()).then_some(key_pass),
+            })
+        } else {
+            None
+        };
+
         let route = if routes.is_empty() {
             None
         } else {
@@ -463,9 +486,55 @@ pub fn run() -> Result<()> {
             route,
             priority: priority.parse().ok(),
             filter: None,
-            tls: None,
+            tls,
         });
     }
+
+    ////////////////////////////////////////////////////////
+    // VM MONITORING
+    ////////////////////////////////////////////////////////
+
+    let vm_monitoring = if Confirm::new()
+        .with_prompt("Enable VM heartbeat monitoring (for up/down detection)?")
+        .default(true)
+        .interact()?
+    {
+        let heartbeat_interval_secs: u32 = Input::new()
+            .with_prompt("Heartbeat interval seconds")
+            .default(30u32)
+            .interact_text()?;
+
+        let vm_id_env_var: String = Input::new()
+            .with_prompt("Environment variable for VM ID")
+            .default("VM_ID".into())
+            .interact_text()?;
+
+        let vm_id_default: String = Input::new()
+            .with_prompt("Default VM ID if env var missing")
+            .default("unknown-vm".into())
+            .interact_text()?;
+
+        let environment_env_var: String = Input::new()
+            .with_prompt("Environment variable for VM environment")
+            .default("VM_ENV".into())
+            .interact_text()?;
+
+        let environment_default: String = Input::new()
+            .with_prompt("Default VM environment")
+            .default("prod".into())
+            .interact_text()?;
+
+        Some(VMMonitoring {
+            enabled: true,
+            heartbeat_interval_secs: Some(heartbeat_interval_secs),
+            vm_id_env_var: Some(vm_id_env_var),
+            vm_id_default: Some(vm_id_default),
+            environment_env_var: Some(environment_env_var),
+            environment_default: Some(environment_default),
+        })
+    } else {
+        None
+    };
 
     ////////////////////////////////////////////////////////
     // TRANSFORMS
@@ -548,11 +617,8 @@ pub fn run() -> Result<()> {
         routes: if routes.is_empty() { None } else { Some(routes) },
         resources,
         buffer,
+        vm_monitoring,
     };
-    let mut cfg = cfg;
-
-    validate_source_ports(&mut cfg.sources)?;
-
     let yaml = serde_yaml::to_string(&cfg)?;
 
 println!("\n================ CONFIG PREVIEW ================\n");
@@ -602,97 +668,4 @@ Ok(())
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    #[test]
-    fn test_suggest_otel_ports_default_sequence() {
-        let used = HashSet::new();
-        let (grpc, http) = suggest_otel_ports(&used);
-        assert_eq!(grpc, 4317);
-        assert_eq!(http, 4318);
-        assert_ne!(grpc, http);
-    }
-
-    #[test]
-    fn test_suggest_otel_ports_when_grpc_busy() {
-        let mut used = HashSet::new();
-        used.insert(4317);
-
-        let (grpc, http) = suggest_otel_ports(&used);
-        assert_eq!(grpc, 4318);
-        assert_eq!(http, 4319);
-        assert_ne!(grpc, http);
-    }
-
-    #[test]
-    fn test_suggest_otel_ports_when_common_ports_busy() {
-        let mut used = HashSet::new();
-        used.insert(4317);
-        used.insert(4318);
-        used.insert(4319);
-
-        let (grpc, http) = suggest_otel_ports(&used);
-        assert_eq!(grpc, 4320);
-        assert_eq!(http, 4321);
-        assert_ne!(grpc, http);
-    }
-
-    #[test]
-    fn test_validate_source_ports_reassigns_conflicts() {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        let _guard = LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .expect("test lock poisoned");
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-        let busy_port = listener
-            .local_addr()
-            .expect("read listener addr")
-            .port();
-
-        let mut sources = vec![
-            Source::OTel {
-                grpc_port: Some(busy_port),
-                http_port: Some(busy_port),
-            },
-            Source::Syslog { port: busy_port },
-        ];
-
-        validate_source_ports_with_prompt(&mut sources, |_kind, _current, _suggested| Ok(true))
-            .expect("validation should succeed");
-
-        drop(listener);
-
-        match &sources[0] {
-            Source::OTel {
-                grpc_port,
-                http_port,
-            } => {
-                assert_ne!(*grpc_port, Some(busy_port));
-                assert_ne!(*http_port, Some(busy_port));
-                assert_ne!(grpc_port, http_port);
-            }
-            _ => panic!("expected otel source"),
-        }
-
-        match &sources[1] {
-            Source::Syslog { port } => {
-                assert_ne!(*port, busy_port);
-
-                let otel_ports = match &sources[0] {
-                    Source::OTel {
-                        grpc_port,
-                        http_port,
-                    } => (*grpc_port, *http_port),
-                    _ => (None, None),
-                };
-
-                assert_ne!(Some(*port), otel_ports.0);
-                assert_ne!(Some(*port), otel_ports.1);
-            }
-            _ => panic!("expected syslog source"),
-        }
-    }
 }

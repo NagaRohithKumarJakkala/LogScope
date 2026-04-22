@@ -11,6 +11,7 @@ pub struct Config {
     pub routes: Option<Vec<Route>>,
     pub resources: Option<Resources>,
     pub buffer: Option<BufferConfig>,
+    pub vm_monitoring: Option<VMMonitoring>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -28,6 +29,16 @@ pub struct BufferConfig {
     pub retry_backoff_secs: Option<u32>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct VMMonitoring {
+    pub enabled: bool,
+    pub heartbeat_interval_secs: Option<u32>,
+    pub vm_id_env_var: Option<String>,
+    pub vm_id_default: Option<String>,
+    pub environment_env_var: Option<String>,
+    pub environment_default: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Source {
@@ -38,7 +49,11 @@ pub enum Source {
     },
 
     #[serde(rename = "file")]
-    File { path: String },
+    File { 
+        path: String,
+        #[serde(default)]
+        read_from: Option<String>,
+    },
 
     #[serde(rename = "syslog")]
     Syslog { port: u16 },
@@ -142,6 +157,7 @@ pub fn create_default_config() -> anyhow::Result<()> {
             retry_attempts: Some(10),
             retry_backoff_secs: Some(1),
         }),
+        vm_monitoring: None,
     };
 
     let yaml = serde_yaml::to_string(&default)?;
@@ -183,6 +199,20 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
                     error_log: Some("/var/log/nginx/error.log".into()),
                 });
                 println!("Added nginx source");
+            }
+        }
+        "file" => {
+            if !cfg
+                .sources
+                .iter()
+                .any(|s| matches!(s, Source::File { .. }))
+            {
+                cfg.sources.push(Source::File {
+                    path: "/var/log/app.log".into(),
+                    read_from: Some("end".into()),
+                });
+                println!("Added file source (defaults to read_from=end)");
+                println!("  Edit g17.yaml to change read_from to 'beginning' for backfilling");
             }
         }
         "mysql" => {
@@ -782,6 +812,7 @@ mod tests {
             routes: None,
             resources: None,
             buffer: None,
+            vm_monitoring: None,
         };
 
         assert_eq!(config.project, "test-project");
@@ -809,11 +840,13 @@ mod tests {
     fn test_file_source_creation() {
         let source = Source::File {
             path: "/var/log/app.log".into(),
+            read_from: Some("end".into()),
         };
 
         match source {
-            Source::File { path } => {
+            Source::File { path, read_from } => {
                 assert_eq!(path, "/var/log/app.log");
+                assert_eq!(read_from.as_deref(), Some("end"));
             }
             _ => panic!("Expected File source"),
         }
@@ -931,6 +964,7 @@ mod tests {
             routes: None,
             resources: None,
             buffer: None,
+            vm_monitoring: None,
         };
 
         assert_eq!(config.project, "my-project");
@@ -1119,6 +1153,7 @@ mod tests {
             routes: None,
             resources: None,
             buffer: None,
+            vm_monitoring: None,
         };
 
         // Verify config can be used with serde

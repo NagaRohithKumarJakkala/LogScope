@@ -1,6 +1,7 @@
 use crate::config::{Config, Source};
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 //////////////////////////////////////////////////////////
 // 🔐 COMPREHENSIVE PII MASKING VRL
@@ -432,6 +433,7 @@ del(.text)
 
 pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
     let mut out = String::new();
+    let vm_monitoring = cfg.vm_monitoring.as_ref().filter(|m| m.enabled);
 
     // Get buffer/batch settings with defaults
     let max_size = cfg.buffer.as_ref()
@@ -498,6 +500,18 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
     out.push_str("decoding.codec = \"json\"\n\n");
 
     ctx.legacy_inputs.push("g17_test_http");
+
+    if let Some(vm_cfg) = vm_monitoring {
+        let interval_secs = vm_cfg.heartbeat_interval_secs.unwrap_or(30);
+        out.push_str("[sources.vm_heartbeat]\n");
+        out.push_str("type = \"exec\"\n");
+        out.push_str("mode = \"scheduled\"\n");
+        out.push_str("command = [\"/bin/sh\", \"-lc\", \"echo '{\\\"event_type\\\":\\\"vm_heartbeat\\\",\\\"status\\\":\\\"up\\\"}'\"]\n");
+        out.push_str(&format!("scheduled.exec_interval_secs = {}\n", interval_secs));
+        out.push_str("decoding.codec = \"json\"\n\n");
+
+        ctx.legacy_inputs.push("vm_heartbeat");
+    }
 
     // replace old variables
     let legacy_inputs = ctx.legacy_inputs;
@@ -617,6 +631,45 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(vm_cfg) = vm_monitoring {
+        let interval_secs = vm_cfg.heartbeat_interval_secs.unwrap_or(30);
+        let vm_id_env = vm_cfg.vm_id_env_var.as_deref().unwrap_or("VM_ID");
+        let vm_id_default = vm_cfg.vm_id_default.as_deref().unwrap_or("unknown-vm");
+        let vm_env = vm_cfg
+            .environment_env_var
+            .as_deref()
+            .unwrap_or("VM_ENV");
+        let vm_env_default = vm_cfg
+            .environment_default
+            .as_deref()
+            .unwrap_or("prod");
+
+        out.push_str(&format!(
+            "[transforms.vm_enrichment]\n\
+             type = \"remap\"\n\
+             inputs = [\"{}\"]\n\
+             source = '''\n\
+             if !exists(.event_type) || is_null(.event_type) {{\n\
+                 .event_type = \"log\"\n\
+             }}\n\
+             .vm_id = get_env_var(\"{}\") ?? \"{}\"\n\
+             .environment = get_env_var(\"{}\") ?? \"{}\"\n\
+             if !exists(.host_name) || is_null(.host_name) || to_string!(.host_name) == \"unknown\" {{\n\
+                 .host_name = get_hostname!()\n\
+             }}\n\
+             .vm_heartbeat_interval_secs = {}\n\
+             '''\n\n",
+            last_stage,
+            vm_id_env,
+            vm_id_default,
+            vm_env,
+            vm_env_default,
+            interval_secs,
+        ));
+
+        last_stage = "vm_enrichment";
+    }
+
     ////////////////////////////////////////////////////////
     // DYNAMIC ROUTING
     ////////////////////////////////////////////////////////
@@ -707,9 +760,6 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
                 if let Some(tls_config) = &sink.tls {
                     if tls_config.enabled.unwrap_or(false) {
                         out.push_str(&format!("[sinks.http_{}.tls]\n", i));
-                        out.push_str(&format!(
-                            "enabled = true\n"
-                        ));
                         
                         if let Some(verify) = tls_config.verify_certificate {
                             out.push_str(&format!("verify_certificate = {}\n", verify));
@@ -778,9 +828,6 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
                 if let Some(tls_config) = &sink.tls {
                     if tls_config.enabled.unwrap_or(false) {
                         out.push_str(&format!("[sinks.loki_{}.tls]\n", i));
-                        out.push_str(&format!(
-                            "enabled = true\n"
-                        ));
                         
                         if let Some(verify) = tls_config.verify_certificate {
                             out.push_str(&format!("verify_certificate = {}\n", verify));
@@ -866,6 +913,11 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
     }
 
     let mut ports = BTreeSet::new();
+    let mut volumes = vec![
+        "            - ./vector.toml:/etc/vector/vector.toml:ro".to_string(),
+        "            - ./buffers:/var/lib/vector/buffer".to_string(),
+        "            - ./demo:/demo".to_string(),
+    ];
 
     ports.insert("\"15018:8686\"".to_string());
     // Always expose test HTTP ingress used by `g17 test`.
@@ -887,6 +939,16 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
             Source::Syslog { port } => {
                 ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
             }
+            Source::File { path, read_from: _ } => {
+                if !path.starts_with("/demo") {
+                    let (host_path, container_path) = file_source_mount(path);
+
+                    let vol = format!("            - {}:{}:ro", host_path, container_path);
+                    if !volumes.iter().any(|v| v == &vol) {
+                        volumes.push(vol);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -896,6 +958,18 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
         .map(|p| format!("          - {}", p))
         .collect::<Vec<_>>()
         .join("\n");
+
+    let has_tls_sink = cfg
+        .sinks
+        .iter()
+        .any(|sink| sink.tls.as_ref().and_then(|tls| tls.enabled).unwrap_or(false));
+    if has_tls_sink {
+        if !volumes.iter().any(|v| v.contains("certs")) {
+            volumes.push("            - ./certs:/etc/vector/certs:ro".to_string());
+        }
+    }
+
+    let volumes_yaml = volumes.join("\n");
 
     // Get resource limits with defaults
     let cpus = cfg.resources.as_ref()
@@ -914,9 +988,7 @@ services:
     vector:
         image: timberio/vector:latest-alpine
         volumes:
-            - ./vector.toml:/etc/vector/vector.toml:ro
-            - ./buffers:/var/lib/vector/buffer
-            - ./demo:/demo
+{volumes}
         extra_hosts:
             - "host.docker.internal:host-gateway"
         ports:
@@ -931,6 +1003,7 @@ services:
                     memory: {memory}
         restart: unless-stopped
         "#,
+                volumes = volumes_yaml,
                 ports = ports_yaml,
                 cpus = cpus,
                 memory = memory
@@ -938,6 +1011,59 @@ services:
 
     fs::write("docker-compose.yml", content)?;
     Ok(())
+}
+
+fn file_source_mount(path: &str) -> (String, String) {
+    let source_path = Path::new(path);
+
+    if let Some(parent) = source_path.parent() {
+        if !parent.as_os_str().is_empty() && parent != Path::new(".") {
+            let host_mount = parent.to_string_lossy().into_owned();
+            let container_mount = if source_path.is_absolute() {
+                parent.to_string_lossy().into_owned()
+            } else {
+                let relative_parent = parent
+                    .strip_prefix(".")
+                    .unwrap_or(parent)
+                    .to_string_lossy()
+                    .into_owned();
+                PathBuf::from("/")
+                    .join(relative_parent)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+
+            return (host_mount, container_mount);
+        }
+    }
+
+    if source_path.is_absolute() {
+        (path.to_string(), path.to_string())
+    } else {
+        let rel = path.trim_start_matches("./").trim_start_matches('/');
+        (format!("./{}", rel), format!("/{}", rel))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_source_mount;
+
+    #[test]
+    fn mounts_parent_directory_for_globbed_relative_files() {
+        assert_eq!(
+            file_source_mount("./target/debug/*.log"),
+            ("./target/debug".to_string(), "/target/debug".to_string())
+        );
+    }
+
+    #[test]
+    fn keeps_single_relative_file_mount() {
+        assert_eq!(
+            file_source_mount("app.log"),
+            ("./app.log".to_string(), "/app.log".to_string())
+        );
+    }
 }
 
 //////////////////////////////////////////////////////////
@@ -971,6 +1097,20 @@ pub fn generate_env(cfg: &Config) -> anyhow::Result<()> {
 
     for (i, sink) in cfg.sinks.iter().enumerate() {
         env.push_str(&format!("SINK_{}={}\n", i, sink.endpoint));
+    }
+
+    if let Some(vm_cfg) = cfg.vm_monitoring.as_ref().filter(|m| m.enabled) {
+        env.push_str("\n# VM heartbeat identity\n");
+        env.push_str(&format!(
+            "{}={}\n",
+            vm_cfg.vm_id_env_var.as_deref().unwrap_or("VM_ID"),
+            vm_cfg.vm_id_default.as_deref().unwrap_or("unknown-vm")
+        ));
+        env.push_str(&format!(
+            "{}={}\n",
+            vm_cfg.environment_env_var.as_deref().unwrap_or("VM_ENV"),
+            vm_cfg.environment_default.as_deref().unwrap_or("prod")
+        ));
     }
 
     fs::write(".env", env)?;

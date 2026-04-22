@@ -47,6 +47,7 @@ fn nginx_template() -> Config {
             retry_attempts: Some(10),
             retry_backoff_secs: Some(1),
         }),
+        vm_monitoring: None,
     }
 }
 
@@ -71,6 +72,7 @@ fn otel_template() -> Config {
             retry_attempts: Some(10),
             retry_backoff_secs: Some(1),
         }),
+        vm_monitoring: None,
     }
 }
 
@@ -110,6 +112,7 @@ fn full_template() -> Config {
             retry_attempts: Some(10),
             retry_backoff_secs: Some(1),
         }),
+        vm_monitoring: None,
     }
 }
 pub fn list() {

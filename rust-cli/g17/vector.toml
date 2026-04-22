@@ -13,10 +13,10 @@ playground = false
 # =============================================================================
 
 
-[sources.syslog]
-type = "syslog"
-address = "0.0.0.0:15140"
-mode = "tcp"
+[sources.file_logs]
+type = "file"
+include = ["/home/rohith/SWE_Final_Collection_Layer_G17/access.log"]
+read_from = "beginning"
 [sources.internal_metrics]
 type = "internal_metrics"
 
@@ -31,7 +31,7 @@ decoding.codec = "json"
 
 [transforms.t0_filter_legacy]
 type = "remap"
-inputs = ["syslog", "g17_test_http"]
+inputs = ["file_logs", "g17_test_http"]
 drop_on_abort = true
 reroute_dropped = false
 source = '''

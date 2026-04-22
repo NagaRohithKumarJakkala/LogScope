@@ -369,7 +369,7 @@ export default function MetricsPage() {
       <Card className="bg-surface-container border-border/10 animate-fade-in-up stagger-5">
         <CardHeader>
           <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-            <Server className="w-4 h-4" /> Service Health
+            <Server className="w-4 h-4" /> Docker Health Checks
           </CardTitle>
         </CardHeader>
         <CardContent>

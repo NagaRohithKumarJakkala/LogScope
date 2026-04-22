@@ -8,6 +8,7 @@ import {
   Database,
   AlertTriangle,
   CheckCircle,
+  Server,
   TrendingUp,
   TrendingDown,
   Clock,
@@ -43,6 +44,7 @@ const iconMap: Record<string, React.ElementType> = {
   "alert-triangle": AlertTriangle,
   activity: Activity,
   "check-circle": CheckCircle,
+  server: Server,
 }
 
 const CHART_COLORS = {
@@ -140,6 +142,7 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStat[]>([])
   const [throughputData, setThroughputData] = useState<{ time: string; cold: number; hot: number; dlq: number }[]>([])
   const [serviceHealth, setServiceHealth] = useState<{ name: string; uptime: number; requests: number; errors: number; latency: number }[]>([])
+  const [vmHealth, setVmHealth] = useState<{ name: string; environment: string; state: "up" | "degraded" | "down"; lastSeen: string; ageSeconds: number; observedEvents: number }[]>([])
   const [recentActivity, setRecentActivity] = useState<{ time: string; event: string; type: "success" | "error" | "info" }[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [timeRange, setTimeRange] = useState("24h")
@@ -154,6 +157,7 @@ export default function DashboardPage() {
       setStats(result.data.stats)
       setThroughputData(result.data.throughput)
       setServiceHealth(result.data.serviceHealth)
+      setVmHealth(result.data.vmHealth)
       setRecentActivity(result.data.recentActivity)
     } catch {
       setDataSource(null)
@@ -287,54 +291,111 @@ export default function DashboardPage() {
           </Card>
         </div>
 
-        <Card className="bg-surface-container border-border/10 animate-fade-in-up stagger-6">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-semibold">Service Health</CardTitle>
-              <Button variant="ghost" size="sm" className="text-xs text-primary gap-1 h-7">View All <ArrowUpRight className="w-3 h-3" /></Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border/10">
-                    <th className="text-left py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Service</th>
-                    <th className="text-left py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Uptime</th>
-                    <th className="text-right py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Reqs/min</th>
-                    <th className="text-right py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Errors</th>
-                    <th className="text-right py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">P95 Latency</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {serviceHealth.map((svc, i) => (
-                    <tr key={svc.name} className="border-b border-border/5 hover:bg-surface-container-highest/30 transition-colors animate-fade-in" style={{ animationDelay: `${0.3 + i * 0.05}s` }}>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-2">
-                          <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
-                          <span className="font-medium text-foreground text-xs">{svc.name}</span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-2">
-                          <div className="w-16 h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                            <div className="h-full rounded-full bg-secondary" style={{ width: `${svc.uptime}%` }} />
-                          </div>
-                          <span className="text-xs text-muted-foreground">{svc.uptime}%</span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-xs font-mono text-muted-foreground">{svc.requests.toLocaleString()}</td>
-                      <td className="py-2.5 px-3 text-right">
-                        <span className={cn("text-xs font-mono", svc.errors > 30 ? "text-destructive" : "text-muted-foreground")}>{svc.errors}</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-xs font-mono text-muted-foreground">{svc.latency}ms</td>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <Card className="bg-surface-container border-border/10 animate-fade-in-up stagger-6">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-sm font-semibold">Docker Health Checks</CardTitle>
+                <Button variant="ghost" size="sm" className="text-xs text-primary gap-1 h-7">View All <ArrowUpRight className="w-3 h-3" /></Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border/10">
+                      <th className="text-left py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Service</th>
+                      <th className="text-left py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Uptime</th>
+                      <th className="text-right py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Reqs/min</th>
+                      <th className="text-right py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Errors</th>
+                      <th className="text-right py-2.5 px-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">P95 Latency</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+                  </thead>
+                  <tbody>
+                    {serviceHealth.map((svc, i) => (
+                      <tr key={svc.name} className="border-b border-border/5 hover:bg-surface-container-highest/30 transition-colors animate-fade-in" style={{ animationDelay: `${0.3 + i * 0.05}s` }}>
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
+                            <span className="font-medium text-foreground text-xs">{svc.name}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2">
+                            <div className="w-16 h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+                              <div className="h-full rounded-full bg-secondary" style={{ width: `${svc.uptime}%` }} />
+                            </div>
+                            <span className="text-xs text-muted-foreground">{svc.uptime}%</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-xs font-mono text-muted-foreground">{svc.requests.toLocaleString()}</td>
+                        <td className="py-2.5 px-3 text-right">
+                          <span className={cn("text-xs font-mono", svc.errors > 30 ? "text-destructive" : "text-muted-foreground")}>{svc.errors}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-xs font-mono text-muted-foreground">{svc.latency}ms</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="bg-surface-container border-border/10 animate-fade-in-up stagger-6">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-sm font-semibold">VM Fleet Health</CardTitle>
+                <Button variant="ghost" size="sm" className="text-xs text-primary gap-1 h-7">Heartbeat <ArrowUpRight className="w-3 h-3" /></Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {vmHealth.length === 0 ? (
+                  <div className="rounded-xl border border-border/10 bg-surface-container-highest/30 p-4 text-sm text-muted-foreground">
+                    No VM heartbeat data yet. Each VM should emit a periodic heartbeat so missing VMs can be marked down.
+                  </div>
+                ) : (
+                  vmHealth.map((vm, i) => {
+                    const stateStyles = {
+                      up: "bg-secondary/10 text-secondary",
+                      degraded: "bg-warning/10 text-warning",
+                      down: "bg-destructive/10 text-destructive",
+                    } as const
+
+                    return (
+                      <div key={vm.name} className="rounded-xl border border-border/10 bg-surface-container-highest/20 p-4 animate-fade-in" style={{ animationDelay: `${0.32 + i * 0.05}s` }}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <Server className="w-4 h-4 text-primary" />
+                              <p className="font-mono text-sm text-foreground">{vm.name}</p>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground mt-1">{vm.environment} · {vm.observedEvents} events</p>
+                          </div>
+                          <span className={cn("inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium", stateStyles[vm.state])}>
+                            <span className={cn("w-1.5 h-1.5 rounded-full", vm.state === "up" ? "bg-secondary" : vm.state === "degraded" ? "bg-warning" : "bg-destructive")} />
+                            {vm.state}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 mt-4 text-xs">
+                          <div className="rounded-lg bg-background/40 border border-border/5 p-3">
+                            <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Last Seen</p>
+                            <p className="font-mono text-foreground mt-1">{vm.lastSeen}</p>
+                          </div>
+                          <div className="rounded-lg bg-background/40 border border-border/5 p-3">
+                            <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Age</p>
+                            <p className="font-mono text-foreground mt-1">{vm.ageSeconds}s</p>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </>
   )

@@ -21,6 +21,14 @@ export interface DashboardData {
     errors: number
     latency: number
   }[]
+  vmHealth: {
+    name: string
+    environment: string
+    state: "up" | "degraded" | "down"
+    lastSeen: string
+    ageSeconds: number
+    observedEvents: number
+  }[]
   recentActivity: {
     time: string
     event: string

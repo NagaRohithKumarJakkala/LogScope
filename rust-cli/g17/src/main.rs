@@ -12,27 +12,21 @@ mod runtime;
 
 use clap::Parser;
 use cli::{Cli, Commands};
-use std::{env, path::PathBuf};
+use std::{env, fs, path::PathBuf};
 
-fn normalize_working_directory() -> anyhow::Result<()> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let cwd = env::current_dir()?;
-
-    let from_target_debug = cwd.starts_with(manifest_dir.join("target").join("debug"));
-    let from_target_release = cwd.starts_with(manifest_dir.join("target").join("release"));
-
-    if from_target_debug || from_target_release {
-        env::set_current_dir(&manifest_dir)?;
-        println!("Using project directory: {}", manifest_dir.display());
+fn apply_project_directory(project_dir: Option<PathBuf>) -> anyhow::Result<()> {
+    if let Some(project_dir) = project_dir {
+        fs::create_dir_all(&project_dir)?;
+        env::set_current_dir(&project_dir)?;
+        println!("Using project directory: {}", project_dir.display());
     }
 
     Ok(())
 }
 
 fn main() -> anyhow::Result<()> {
-    normalize_working_directory()?;
-
     let cli = Cli::parse();
+    apply_project_directory(cli.project_dir.clone())?;
 
     match cli.command {
         Commands::Init => {

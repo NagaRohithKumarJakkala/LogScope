@@ -40,6 +40,18 @@ fn detect_project_name() -> (String, String) {
     ("my-project".to_string(), "using fallback default".to_string())
 }
 
+fn prompt_optional_service() -> Option<String> {
+    let s: String = Input::new()
+        .with_prompt("Service name (optional, press Enter to skip)")
+        .allow_empty(true)
+        .interact_text().unwrap_or_default();
+    if s.trim().is_empty() {
+        None
+    } else {
+        Some(s.trim().to_string())
+    }
+}
+
 fn source_label(source: &Source) -> String {
     match source {
         Source::OTel { grpc_port, http_port } => format!(
@@ -50,6 +62,7 @@ fn source_label(source: &Source) -> String {
         Source::Nginx {
             access_log,
             error_log,
+            ..
         } => format!(
             "nginx (access={}, error={})",
             access_log
@@ -57,22 +70,22 @@ fn source_label(source: &Source) -> String {
                 .unwrap_or("/var/log/nginx/access.log"),
             error_log.as_deref().unwrap_or("/var/log/nginx/error.log")
         ),
-        Source::Postgres { path } => format!(
+        Source::Postgres { path, .. } => format!(
             "postgres (path={})",
             path.as_deref().unwrap_or("/var/log/postgresql/*.log")
         ),
-        Source::MySql { path } => {
+        Source::MySql { path, .. } => {
             format!("mysql (path={})", path.as_deref().unwrap_or("/var/log/mysql/*.log"))
         }
-        Source::MongoDb { path } => format!(
+        Source::MongoDb { path, .. } => format!(
             "mongodb (path={})",
             path.as_deref().unwrap_or("/var/log/mongodb/mongod.log")
         ),
-        Source::Redis { path } => format!(
+        Source::Redis { path, .. } => format!(
             "redis (path={})",
             path.as_deref().unwrap_or("/var/log/redis/redis-server.log")
         ),
-        Source::NodeJs { path } => format!(
+        Source::NodeJs { path, .. } => format!(
             "nodejs (path={})",
             path.as_deref().unwrap_or("/var/log/nodejs/app.log")
         ),
@@ -109,12 +122,17 @@ fn source_label(source: &Source) -> String {
             site.as_deref().unwrap_or("datadoghq.com"),
             service.as_deref().unwrap_or("my-service")
         ),
-        Source::File { path, read_from } => format!(
-            "file (path={}, read_from={})", 
+        Source::File { path, read_from, service_name } => format!(
+            "file (path={}, read_from={}, service={:?})", 
             path,
-            read_from.as_deref().unwrap_or("end")
+            read_from.as_deref().unwrap_or("end"),
+            service_name
         ),
-        Source::Syslog { port } => format!("syslog (port={})", port),
+        Source::Syslog { port, service_name } => format!("syslog (port={}, service={:?})", port, service_name),
+        Source::DockerLogs { include_containers } => format!(
+            "docker_logs (containers={})",
+            include_containers.as_ref().map(|v| v.join(",")).unwrap_or_else(|| "all".to_string())
+        ),
     }
 }
 
@@ -128,6 +146,18 @@ pub fn run() -> Result<()> {
         .interact_text()?;
 
     println!("Project set to '{}'. ({})", project, project_reason);
+
+    let use_project_dir = Confirm::new()
+        .with_prompt(format!("Create and use directory './{}' for configs?", project))
+        .default(true)
+        .interact()?;
+
+    if use_project_dir {
+        let dir_path = Path::new(&project);
+        std::fs::create_dir_all(dir_path)?;
+        std::env::set_current_dir(dir_path)?;
+        println!("Switched to directory: ./{}", project);
+    }
 
     ////////////////////////////////////////////////////////
     // SOURCES
@@ -158,6 +188,7 @@ pub fn run() -> Result<()> {
                     "otel",
                     "syslog",
                     "file",
+                    "docker_logs",
                     "kafka",
                     "elasticsearch",
                     "datadog",
@@ -289,9 +320,12 @@ pub fn run() -> Result<()> {
                     .default(0)
                     .interact()?;
 
+                let service_name = prompt_optional_service();
+
                 sources.push(Source::File { 
                     path,
                     read_from: Some(read_from_options[read_from_idx].to_string()),
+                    service_name,
                 });
             }
             "syslog" => {
@@ -305,7 +339,28 @@ pub fn run() -> Result<()> {
                     .default(5140)
                     .interact_text()?;
 
-                sources.push(Source::Syslog { port });
+                let service_name = prompt_optional_service();
+
+                sources.push(Source::Syslog { port, service_name });
+            }
+            "docker_logs" => {
+                if sources.iter().any(|s| matches!(s, Source::DockerLogs { .. })) {
+                    println!("Docker Logs source already configured. Skipping duplicate.");
+                    continue;
+                }
+
+                let containers_input: String = Input::new()
+                    .with_prompt("Include containers (comma-separated, press Enter for all)")
+                    .allow_empty(true)
+                    .interact_text()?;
+
+                let include_containers = if containers_input.trim().is_empty() {
+                    None
+                } else {
+                    Some(containers_input.split(',').map(|s| s.trim().to_string()).collect())
+                };
+
+                sources.push(Source::DockerLogs { include_containers });
             }
             "cancel" => {}
             _ => {}
@@ -394,7 +449,7 @@ pub fn run() -> Result<()> {
         .with_prompt("Add sink?")
         .interact()? 
     {
-        let protocols = vec!["http", "loki"];
+        let protocols = vec!["http", "loki", "socket", "console"];
         let p_idx = Select::new()
             .with_prompt("Protocol")
             .items(&protocols)
@@ -403,10 +458,12 @@ pub fn run() -> Result<()> {
 
         let endpoint: String = Input::new()
             .with_prompt("Endpoint")
-            .default(if protocols[p_idx] == "http" {
-                "http://host.docker.internal:15005".into()
-            } else {
-                "http://localhost:3100".into()
+            .default(match protocols[p_idx] {
+                "http" => "http://host.docker.internal:15005".into(),
+                "loki" => "http://localhost:3100".into(),
+                "socket" => "127.0.0.1:9000".into(),
+                "console" => "stdout".into(),
+                _ => "".into(),
             })
             .interact_text()?;
 

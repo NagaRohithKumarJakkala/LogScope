@@ -14,6 +14,8 @@ import {
   Sun,
   Moon,
   Check,
+  Server,
+  ShieldCheck,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -31,9 +33,11 @@ import { useTenant } from "@/lib/tenant-context"
 const navItems = [
   { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { href: "/logs", icon: Database, label: "Logs" },
+  { href: "/services", icon: Server, label: "Services Logs" },
   { href: "/metrics", icon: Activity, label: "Metrics" },
   { href: "/traces", icon: GitBranch, label: "Traces" },
   { href: "/alerts", icon: Bell, label: "Alerts" },
+  { href: "/health", icon: ShieldCheck, label: "Health Checkups" },
 ]
 
 interface SideNavProps {

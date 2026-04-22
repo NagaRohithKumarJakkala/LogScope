@@ -871,6 +871,74 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
                 ));
             }
 
+            "socket" => {
+                out.push_str(&format!(
+                    "[sinks.socket_{}]\n\
+                     type = \"socket\"\n\
+                     inputs = [\"{}\"]\n\
+                     address = \"{}\"\n\
+                     mode = \"tcp\"\n\
+                     encoding.codec = \"json\"\n\n",
+                    i, input_stage, sink.endpoint
+                ));
+
+                // TLS configuration
+                if let Some(tls_config) = &sink.tls {
+                    if tls_config.enabled.unwrap_or(false) {
+                        out.push_str(&format!("[sinks.socket_{}.tls]\n", i));
+                        
+                        if let Some(verify) = tls_config.verify_certificate {
+                            out.push_str(&format!("verify_certificate = {}\n", verify));
+                        }
+                        
+                        if let Some(ca_file) = &tls_config.ca_file {
+                            out.push_str(&format!("ca_file = \"{}\"\n", ca_file));
+                        }
+                        
+                        if let Some(crt_file) = &tls_config.crt_file {
+                            out.push_str(&format!("crt_file = \"{}\"\n", crt_file));
+                        }
+                        
+                        if let Some(key_file) = &tls_config.key_file {
+                            out.push_str(&format!("key_file = \"{}\"\n", key_file));
+                        }
+                        
+                        if let Some(key_pass) = &tls_config.key_pass {
+                            out.push_str(&format!("key_pass = \"{}\"\n", key_pass));
+                        }
+                        
+                        out.push_str("\n");
+                    }
+                }
+
+                // Buffer configuration
+                out.push_str(&format!(
+                    "[sinks.socket_{}.buffer]\n\
+                     type = \"disk\"\n\
+                     max_size = {}\n\
+                     when_full = \"block\"\n\n",
+                    i, max_size
+                ));
+
+                // Batch configuration
+                out.push_str(&format!(
+                    "[sinks.socket_{}.batch]\n\
+                     max_events = {}\n\
+                     timeout_secs = {}\n\n",
+                    i, max_events, timeout_secs
+                ));
+            }
+
+            "console" => {
+                out.push_str(&format!(
+                    "[sinks.console_{}]\n\
+                     type = \"console\"\n\
+                     inputs = [\"{}\"]\n\
+                     encoding.codec = \"json\"\n\n",
+                    i, input_stage
+                ));
+            }
+
             _ => {
                 eprintln!("Unknown sink protocol: {}", protocol);
             }
@@ -936,10 +1004,10 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
                     ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
                 }
             }
-            Source::Syslog { port } => {
+            Source::Syslog { port, .. } => {
                 ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
             }
-            Source::File { path, read_from: _ } => {
+            Source::File { path, read_from: _, .. } => {
                 if !path.starts_with("/demo") {
                     let (host_path, container_path) = file_source_mount(path);
 
@@ -1088,7 +1156,7 @@ pub fn generate_env(cfg: &Config) -> anyhow::Result<()> {
                     env.push_str(&format!("HTTP_PORT={}\n", p));
                 }
             }
-            Source::Syslog { port } => {
+            Source::Syslog { port, .. } => {
                 env.push_str(&format!("SYSLOG_PORT={}\n", port));
             }
             _ => {}

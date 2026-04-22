@@ -8,6 +8,7 @@ impl SourcePlugin for NginxPlugin {
         if let Source::Nginx {
             access_log,
             error_log,
+            service_name,
         } = source
         {
             let access = access_log
@@ -18,8 +19,16 @@ impl SourcePlugin for NginxPlugin {
                 .clone()
                 .unwrap_or("/var/log/nginx/error.log".into());
 
-            ctx.legacy_inputs.push("nginx_access");
-            ctx.legacy_inputs.push("nginx_error");
+            if let Some(svc) = service_name {
+                ctx.sources.push_str("\n[transforms.nginx_enrich]\n");
+                ctx.sources.push_str("type = \"remap\"\n");
+                ctx.sources.push_str("inputs = [\"nginx_access\", \"nginx_error\"]\n");
+                ctx.sources.push_str(&format!("source = '''\n.service_name = \"{}\"\n'''\n", svc));
+                ctx.legacy_inputs.push("nginx_enrich");
+            } else {
+                ctx.legacy_inputs.push("nginx_access");
+                ctx.legacy_inputs.push("nginx_error");
+            }
 
             ctx.sources.push_str("\n[sources.nginx_access]\n");
             ctx.sources.push_str("type = \"file\"\n");

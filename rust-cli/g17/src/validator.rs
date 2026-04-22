@@ -48,6 +48,7 @@ fn source_key(source: &Source) -> &'static str {
         Source::Nginx { .. } => "nginx",
         Source::File { .. } => "file",
         Source::Syslog { .. } => "syslog",
+        Source::DockerLogs { .. } => "docker_logs",
         Source::Kafka { .. } => "kafka",
         Source::Elasticsearch { .. } => "elasticsearch",
         Source::Datadog { .. } => "datadog",
@@ -112,7 +113,7 @@ fn validate_sink_protocol(i: usize, sink: &Sink) -> Result<()> {
     let protocol = sink.protocol.as_deref().unwrap_or("http");
 
     match protocol {
-        "http" | "loki" => Ok(()),
+        "http" | "loki" | "socket" | "console" => Ok(()),
         _ => bail!("Sink {} has invalid protocol: {}", i, protocol),
     }
 }

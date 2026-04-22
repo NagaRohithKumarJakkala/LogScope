@@ -12,6 +12,7 @@ pub mod syslog;
 pub mod kafka;
 pub mod elasticsearch;
 pub mod datadog;
+pub mod docker_logs;
 
 //////////////////////////////////////////////////////////
 // CONTEXT (THIS IS WHAT YOU ARE MISSING)
@@ -63,5 +64,6 @@ pub fn dispatch(source: &Source) -> Box<dyn SourcePlugin> {
         Source::Kafka { .. } => Box::new(kafka::KafkaPlugin),
         Source::Elasticsearch { .. } => Box::new(elasticsearch::ElasticsearchPlugin),
         Source::Datadog { .. } => Box::new(datadog::DatadogPlugin),
+        Source::DockerLogs { .. } => Box::new(docker_logs::DockerLogsPlugin),
     }
 }

@@ -11,7 +11,7 @@ pub struct PostgresPlugin;
 
 impl SourcePlugin for PostgresPlugin {
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
-        if let Source::Postgres { path } = source {
+        if let Source::Postgres { path, service_name } = source {
             // Use provided path or default to standard PostgreSQL log location
             let log_path = path.clone().unwrap_or("/var/log/postgresql/*.log".into());
 
@@ -21,14 +21,22 @@ impl SourcePlugin for PostgresPlugin {
                 return;
             }
 
-            ctx.legacy_inputs.push("postgres_logs");
-
             ctx.sources.push_str("\n[sources.postgres_logs]\n");
             ctx.sources.push_str("type = \"file\"\n");
             ctx.sources
                 .push_str(&format!("include = [\"{}\"]\n", log_path));
             ctx.sources.push_str("read_from = \"end\"\n");
             ctx.sources.push_str("fingerprint.strategy = \"device_and_inode\"\n");
+
+            if let Some(svc) = service_name {
+                ctx.sources.push_str("\n[transforms.postgres_logs_enrich]\n");
+                ctx.sources.push_str("type = \"remap\"\n");
+                ctx.sources.push_str("inputs = [\"postgres_logs\"]\n");
+                ctx.sources.push_str(&format!("source = '''\n.service_name = \"{}\"\n'''\n", svc));
+                ctx.legacy_inputs.push("postgres_logs_enrich");
+            } else {
+                ctx.legacy_inputs.push("postgres_logs");
+            }
         }
     }
 }

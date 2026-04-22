@@ -53,24 +53,57 @@ pub enum Source {
         path: String,
         #[serde(default)]
         read_from: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
     },
 
     #[serde(rename = "syslog")]
-    Syslog { port: u16 },
+    Syslog { 
+        port: u16,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
     #[serde(rename = "postgres")]
-    Postgres { path: Option<String> },
+    Postgres { 
+        path: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
     #[serde(rename = "mysql")]
-    MySql { path: Option<String> },
+    MySql { 
+        path: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
     #[serde(rename = "redis")]
-    Redis { path: Option<String> },
+    Redis { 
+        path: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
     #[serde(rename = "mongodb")]
-    MongoDb { path: Option<String> },
+    MongoDb { 
+        path: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
     #[serde(rename = "nodejs")]
-    NodeJs { path: Option<String> },
+    NodeJs { 
+        path: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
     #[serde(rename = "nginx")]
     Nginx {
         access_log: Option<String>,
         error_log: Option<String>,
+        #[serde(default)]
+        service_name: Option<String>,
+    },
+
+    #[serde(rename = "docker_logs")]
+    DockerLogs {
+        include_containers: Option<Vec<String>>,
     },
 
     #[serde(rename = "kafka")]
@@ -184,6 +217,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
             {
                 cfg.sources.push(Source::Postgres {
                     path: Some("/var/log/postgresql/*.log".into()),
+                    service_name: None,
                 });
                 println!("Added postgres source");
             }
@@ -197,6 +231,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
                 cfg.sources.push(Source::Nginx {
                     access_log: Some("/var/log/nginx/access.log".into()),
                     error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
                 });
                 println!("Added nginx source");
             }
@@ -210,6 +245,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
                 cfg.sources.push(Source::File {
                     path: "/var/log/app.log".into(),
                     read_from: Some("end".into()),
+                    service_name: None,
                 });
                 println!("Added file source (defaults to read_from=end)");
                 println!("  Edit g17.yaml to change read_from to 'beginning' for backfilling");
@@ -223,6 +259,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
             {
                 cfg.sources.push(Source::MySql {
                     path: Some("/var/log/mysql/*.log".into()),
+                    service_name: None,
                 });
                 println!("Added mysql source");
             }
@@ -235,6 +272,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
             {
                 cfg.sources.push(Source::Redis {
                     path: Some("/var/log/redis/redis-server.log".into()),
+                    service_name: None,
                 });
                 println!("Added redis source");
             }
@@ -247,6 +285,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
             {
                 cfg.sources.push(Source::MongoDb {
                     path: Some("/var/log/mongodb/mongod.log".into()),
+                    service_name: None,
                 });
                 println!("Added mongodb source");
             }
@@ -259,6 +298,7 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
             {
                 cfg.sources.push(Source::NodeJs {
                     path: Some("/var/log/nodejs/*.log".into()),
+                    service_name: None,
                 });
                 println!("Added nodejs source");
             }
@@ -396,7 +436,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
     if !has_syslog {
         let syslog_port = find_first_free_port(5140, &used_ports);
         if ask(&format!("Add Syslog receiver on port {}?", syslog_port)) {
-            cfg.sources.push(Source::Syslog { port: syslog_port });
+            cfg.sources.push(Source::Syslog { port: syslog_port, service_name: None });
             println!("Added syslog source");
         }
     }
@@ -414,6 +454,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             if ask("Detected Postgres process. Add source?") {
                 cfg.sources.push(Source::Postgres {
                     path: Some("/var/log/postgresql/*.log".into()),
+                    service_name: None,
                 });
                 println!("Added postgres source");
             }
@@ -430,6 +471,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                 cfg.sources.push(Source::Nginx {
                     access_log: Some("/var/log/nginx/access.log".into()),
                     error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
                 });
                 println!("Added nginx source");
             }
@@ -445,6 +487,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             if ask("Detected MySQL process. Add mysql source?") {
                 cfg.sources.push(Source::MySql {
                     path: Some("/var/log/mysql/*.log".into()),
+                    service_name: None,
                 });
                 println!("Added mysql source");
             }
@@ -460,6 +503,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             if ask("Detected Redis process. Add redis source?") {
                 cfg.sources.push(Source::Redis {
                     path: Some("/var/log/redis/redis-server.log".into()),
+                    service_name: None,
                 });
                 println!("Added redis source");
             }
@@ -475,6 +519,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             if ask("Detected MongoDB process. Add mongodb source?") {
                 cfg.sources.push(Source::MongoDb {
                     path: Some("/var/log/mongodb/mongod.log".into()),
+                    service_name: None,
                 });
                 println!("Added mongodb source");
             }
@@ -490,6 +535,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             if ask("Detected Node.js process. Add nodejs source?") {
                 cfg.sources.push(Source::NodeJs {
                     path: Some("/var/log/nodejs/*.log".into()),
+                    service_name: None,
                 });
                 println!("Added nodejs source");
             }
@@ -512,6 +558,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                 if ask(&format!("Found Postgres container '{}'. Add source?", c)) {
                     cfg.sources.push(Source::Postgres {
                         path: Some("/var/lib/postgresql/data/log/*.log".into()),
+                    service_name: None,
                     });
                     println!("Added postgres (docker) source");
                 }
@@ -528,6 +575,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                     cfg.sources.push(Source::Nginx {
                         access_log: Some("/var/log/nginx/access.log".into()),
                         error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
                     });
                     println!("Added nginx (docker) source");
                 }
@@ -543,6 +591,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                 if ask(&format!("Found MySQL container '{}'. Add source?", c)) {
                     cfg.sources.push(Source::MySql {
                         path: Some("/var/log/mysql/*.log".into()),
+                    service_name: None,
                     });
                     println!("Added mysql (docker) source");
                 }
@@ -558,6 +607,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                 if ask(&format!("Found Redis container '{}'. Add source?", c)) {
                     cfg.sources.push(Source::Redis {
                         path: Some("/var/log/redis/redis-server.log".into()),
+                    service_name: None,
                     });
                     println!("Added redis (docker) source");
                 }
@@ -573,6 +623,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                 if ask(&format!("Found MongoDB container '{}'. Add source?", c)) {
                     cfg.sources.push(Source::MongoDb {
                         path: Some("/var/log/mongodb/mongod.log".into()),
+                    service_name: None,
                     });
                     println!("Added mongodb (docker) source");
                 }
@@ -588,6 +639,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
                 if ask(&format!("Found Node.js container '{}'. Add source?", c)) {
                     cfg.sources.push(Source::NodeJs {
                         path: Some("/var/log/nodejs/*.log".into()),
+                    service_name: None,
                     });
                     println!("Added nodejs (docker) source");
                 }
@@ -604,6 +656,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         if ask("Found mysql logs in filesystem. Add source?") {
             cfg.sources.push(Source::MySql {
                 path: Some("/var/log/mysql/*.log".into()),
+                    service_name: None,
             });
             println!("Added mysql (filesystem) source");
         }
@@ -618,6 +671,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         if ask("Found redis logs in filesystem. Add source?") {
             cfg.sources.push(Source::Redis {
                 path: Some("/var/log/redis/redis-server.log".into()),
+                    service_name: None,
             });
             println!("Added redis (filesystem) source");
         }
@@ -632,6 +686,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         if ask("Found mongodb logs in filesystem. Add source?") {
             cfg.sources.push(Source::MongoDb {
                 path: Some("/var/log/mongodb/mongod.log".into()),
+                    service_name: None,
             });
             println!("Added mongodb (filesystem) source");
         }
@@ -646,6 +701,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         if ask("Found nodejs logs in filesystem. Add source?") {
             cfg.sources.push(Source::NodeJs {
                 path: Some("/var/log/nodejs/*.log".into()),
+                    service_name: None,
             });
             println!("Added nodejs (filesystem) source");
         }
@@ -665,6 +721,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             cfg.sources.push(Source::Nginx {
                 access_log: Some("/var/log/nginx/access.log".into()),
                 error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
             });
             println!("Added nginx (filesystem) source");
         }
@@ -679,6 +736,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         if ask("Found postgres logs in filesystem. Add source?") {
             cfg.sources.push(Source::Postgres {
                 path: Some("/var/log/postgresql/*.log".into()),
+                    service_name: None,
             });
             println!("Added postgres (filesystem) source");
         }
@@ -841,10 +899,11 @@ mod tests {
         let source = Source::File {
             path: "/var/log/app.log".into(),
             read_from: Some("end".into()),
+                    service_name: None,
         };
 
         match source {
-            Source::File { path, read_from } => {
+            Source::File { path, read_from, .. } => {
                 assert_eq!(path, "/var/log/app.log");
                 assert_eq!(read_from.as_deref(), Some("end"));
             }
@@ -856,10 +915,11 @@ mod tests {
     fn test_postgres_source_creation() {
         let source = Source::Postgres {
             path: Some("/var/log/postgresql/*.log".into()),
+                    service_name: None,
         };
 
         match source {
-            Source::Postgres { path } => {
+            Source::Postgres { path, .. } => {
                 assert!(path.is_some());
                 assert_eq!(path.unwrap(), "/var/log/postgresql/*.log");
             }
@@ -872,10 +932,11 @@ mod tests {
         let source = Source::Nginx {
             access_log: Some("/var/log/nginx/access.log".into()),
             error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
         };
 
         match source {
-            Source::Nginx { access_log, error_log } => {
+            Source::Nginx { access_log, error_log, .. } => {
                 assert!(access_log.is_some());
                 assert!(error_log.is_some());
             }
@@ -885,10 +946,10 @@ mod tests {
 
     #[test]
     fn test_syslog_source_creation() {
-        let source = Source::Syslog { port: 514 };
+        let source = Source::Syslog { port: 514, service_name: None };
 
         match source {
-            Source::Syslog { port } => {
+            Source::Syslog { port, .. } => {
                 assert_eq!(port, 514);
             }
             _ => panic!("Expected Syslog source"),
@@ -983,9 +1044,11 @@ mod tests {
             Source::Nginx {
                 access_log: Some("/var/log/nginx/access.log".into()),
                 error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
             },
             Source::Postgres {
                 path: Some("/var/log/postgresql/*.log".into()),
+                    service_name: None,
             },
         ];
 
@@ -1044,6 +1107,7 @@ mod tests {
             Source::Nginx {
                 access_log: Some("/var/log/nginx/access.log".into()),
                 error_log: Some("/var/log/nginx/error.log".into()),
+                    service_name: None,
             },
         ];
 

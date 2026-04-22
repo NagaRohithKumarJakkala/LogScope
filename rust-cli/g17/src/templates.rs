@@ -27,6 +27,7 @@ fn nginx_template() -> Config {
         sources: vec![Source::Nginx {
             access_log: Some("/var/log/nginx/access.log".into()),
             error_log: Some("/var/log/nginx/error.log".into()),
+            service_name: None,
         }],
         transforms: Some(Transforms { pii_masking: true }),
         routes: Some(vec![
@@ -87,6 +88,7 @@ fn full_template() -> Config {
             Source::Nginx {
                 access_log: Some("/var/log/nginx/access.log".into()),
                 error_log: Some("/var/log/nginx/error.log".into()),
+                service_name: None,
             },
         ],
         transforms: Some(Transforms { pii_masking: true }),

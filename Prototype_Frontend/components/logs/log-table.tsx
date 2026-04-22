@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, Fragment } from "react"
+import { useState, Fragment, useEffect, useRef } from "react"
 import { cn } from "@/lib/utils"
 import {
   Table,
@@ -8,6 +8,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  TableCell,
 } from "@/components/ui/table"
 import { LogRow, type LogEntry } from "./log-row"
 import { LogDetailPanel } from "./log-detail-panel"
@@ -19,6 +20,33 @@ interface LogTableProps {
 
 export function LogTable({ logs, className }: LogTableProps) {
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null)
+  const [visibleCount, setVisibleCount] = useState(50)
+  const observerTarget = useRef<HTMLTableRowElement>(null)
+
+  // Reset visible count when logs change (e.g., new search or page change)
+  useEffect(() => {
+    setVisibleCount(50)
+    setSelectedLogId(null)
+  }, [logs])
+
+  useEffect(() => {
+    const target = observerTarget.current
+    if (!target) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          setVisibleCount((prev) => Math.min(prev + 50, logs.length))
+        }
+      },
+      { threshold: 0.1, rootMargin: "200px" }
+    )
+
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [logs.length])
+
+  const visibleLogs = logs.slice(0, visibleCount)
 
   return (
     <div
@@ -45,7 +73,7 @@ export function LogTable({ logs, className }: LogTableProps) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {logs.map((log) => (
+          {visibleLogs.map((log) => (
             <Fragment key={log.id}>
               <LogRow
                 log={log}
@@ -59,6 +87,11 @@ export function LogTable({ logs, className }: LogTableProps) {
               )}
             </Fragment>
           ))}
+          {visibleCount < logs.length && (
+            <TableRow ref={observerTarget}>
+              <TableCell colSpan={4} className="h-8 text-center" />
+            </TableRow>
+          )}
         </TableBody>
       </Table>
     </div>

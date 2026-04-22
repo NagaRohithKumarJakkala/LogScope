@@ -64,7 +64,7 @@ services:
     build: ./vector-pipeline/legacy-server
     container_name: idop-legacy-server
     ports:
-      - "8084:8080"     # Remapped to avoid port conflict with Redpanda Console
+      - "${LEGACY_SERVER_HOST_PORT:-8084}:8084"     # Override host port via env if needed
     restart: unless-stopped
     networks:
       - idop-net
@@ -193,7 +193,7 @@ services:
     environment:
       - CONFIG_FILEPATH=/etc/redpanda/console-config.yaml
     ports:
-      - "8080:8080"
+      - "${REDPANDA_CONSOLE_HOST_PORT:-8080}:8080"
     volumes:
       - ./ingestion-layer/redpanda/console-config.yaml:/etc/redpanda/console-config.yaml:ro
     depends_on:

@@ -95,5 +95,5 @@ def health():
 
 
 if __name__ == "__main__":
-    print("[legacy-server] Starting mock legacy API on port 8080...")
-    app.run(host="0.0.0.0", port=8080)
+    print("[legacy-server] Starting mock legacy API on port 8084...")
+    app.run(host="0.0.0.0", port=8084)

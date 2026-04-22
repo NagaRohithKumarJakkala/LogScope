@@ -93,9 +93,9 @@ class MockLogHandler(BaseHTTPRequestHandler):
 
 
 def run_server():
-    server = HTTPServer(("0.0.0.0", 8080), MockLogHandler)
+    server = HTTPServer(("0.0.0.0", 8084), MockLogHandler)
     print("Mock Legacy Log Server running")
-    print("Endpoint: http://localhost:8080/legacy-logs")
+    print("Endpoint: http://localhost:8084/legacy-logs")
     server.serve_forever()
 
 

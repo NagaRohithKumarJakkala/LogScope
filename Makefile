@@ -43,7 +43,7 @@ up: build ## Start the complete IDOP platform (edge + ingestion + portal)
 	@echo "   Envoy Admin:    http://localhost:9901/ready"
 	@echo ""
 	@echo " ── Data Stores ──"
-	@echo "   Redpanda UI:    http://localhost:8080"
+	@echo "   Redpanda UI:    http://localhost:$${REDPANDA_CONSOLE_HOST_PORT:-8080}"
 	@echo "   ClickHouse:     http://localhost:8123"
 	@echo ""
 	@echo " ── Stream Processing ──"

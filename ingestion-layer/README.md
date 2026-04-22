@@ -153,7 +153,7 @@ make test
 | Envoy (ingress) | 10000 | `http://localhost:10000` |
 | Vector Aggregator API | 8686 | `http://localhost:8686` |
 | Redpanda Kafka | 19092 | `localhost:19092` |
-| Redpanda Console | 8080 | `http://localhost:8080` |
+| Redpanda Console | `${REDPANDA_CONSOLE_HOST_PORT:-8080}` | `http://localhost:${REDPANDA_CONSOLE_HOST_PORT:-8080}` |
 | ClickHouse HTTP | 8123 | `http://localhost:8123` |
 | Flink Web UI | 8081 | `http://localhost:8081` |
 | Prometheus | 9090 | `http://localhost:9090` |

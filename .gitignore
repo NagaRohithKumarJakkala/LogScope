@@ -58,3 +58,4 @@ nul
 # === Archive ===
 *.tar.gz
 *.zip
+!vector-pipeline/configs.d/legacy.toml

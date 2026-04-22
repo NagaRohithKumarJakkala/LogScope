@@ -155,6 +155,17 @@ cd vector-pipeline && docker compose up -d
 cd ingestion-layer && make up && make test
 ```
 
+### Port conflict mitigation
+
+- `REDPANDA_CONSOLE_HOST_PORT` defaults to `8080` (Redpanda Console)
+- `LEGACY_SERVER_HOST_PORT` defaults to `8084` in both unified and standalone edge compose files
+
+If a host port is occupied, override at runtime:
+
+```bash
+REDPANDA_CONSOLE_HOST_PORT=28080 LEGACY_SERVER_HOST_PORT=28084 docker compose up -d
+```
+
 ### Key URLs
 
 | Service | URL | Notes |
@@ -164,7 +175,7 @@ cd ingestion-layer && make up && make test
 | Edge Agent API | http://localhost:8688/health | Remapped from 8686 |
 | Vector Aggregator API | http://localhost:8686/health | |
 | Envoy Admin | http://localhost:9901/ready | |
-| Redpanda Console | http://localhost:8080 | Kafka topic UI |
+| Redpanda Console | http://localhost:${REDPANDA_CONSOLE_HOST_PORT:-8080} | Kafka topic UI |
 | ClickHouse HTTP | http://localhost:8123 | SQL queries |
 | Flink Web UI | http://localhost:8081 | Job dashboard |
 | Prometheus | http://localhost:9090 | |
@@ -228,14 +239,14 @@ Aggregator-added enrichments: `is_anomalous`, `anomaly_reason`, `is_metric`, `is
 | Vector Edge Syslog | 5140 | 5140 | |
 | Vector Edge TCP JSON | 9001 | 9001 | |
 | Vector Edge API | **8688** | 8686 | Remapped to avoid aggregator clash |
-| Legacy Mock Server | 8084 | 8080 | Remapped to avoid Redpanda Console clash |
+| Legacy Mock Server | `${LEGACY_SERVER_HOST_PORT:-8084}` | 8084 | Host port is configurable |
 | Envoy Ingress | 10000 | 10000 | |
 | Envoy Admin | 9901 | 9901 | |
 | Vector Aggregator API | 8686 | 8686 | |
 | Vector Aggregator OTLP gRPC | **14317** | 4317 | External port remapped |
 | Vector Aggregator HTTP JSON | 8687 | 8687 | |
 | Redpanda Kafka (external) | 19092 | 9092 | |
-| Redpanda Console | 8080 | 8080 | |
+| Redpanda Console | `${REDPANDA_CONSOLE_HOST_PORT:-8080}` | 8080 | Host port is configurable |
 | Redpanda Admin | 9644 | 9644 | |
 | ClickHouse HTTP | 8123 | 8123 | |
 | ClickHouse Native TCP | **19000** | 9000 | Remapped; port 9000 used by aggregator |

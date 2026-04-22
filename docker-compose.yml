@@ -418,7 +418,7 @@ services:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
-        taskmanager.numberOfTaskSlots: ${FLINK_PARALLELISM:-4}
+        taskmanager.numberOfTaskSlots: ${FLINK_PARALLELISM:-8}
         state.backend: rocksdb
         state.checkpoints.dir: file:///opt/flink/checkpoints
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
@@ -436,7 +436,7 @@ services:
     build: ./ingestion-layer/flink
     container_name: idop-flink-job-submit
     entrypoint: ["/opt/flink/bin/flink"]
-    command: ["run", "-d", "-m", "flink-jobmanager:8081", "/opt/flink/usrlib/ingestion-hot-path-1.0.0.jar"]
+    command: ["run", "-d", "-m", "flink-jobmanager:8081", "/opt/flink/usrlib/ingestion-hot-path-1.0.0.jar", "--parallelism", "2"]
     depends_on:
       flink-jobmanager:
         condition: service_healthy
@@ -446,8 +446,20 @@ services:
     networks:
       - idop-net
 
-  # removed ml-enrichment
-
+  # ML Predictions Job Submission (run-once)
+  flink-ml-job-submit:
+    build: ./ingestion-layer/flink
+    container_name: idop-flink-ml-job-submit
+    entrypoint: ["/opt/flink/bin/flink"]
+    command: ["run", "-d", "-c", "com.idop.flink.jobs.LogMLEnrichmentJob", "-m", "flink-jobmanager:8081", "/opt/flink/usrlib/ingestion-hot-path-1.0.0.jar", "--parallelism", "2"]
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    restart: "no"
+    networks:
+      - idop-net
   # ─────────────────────────────────────────────────────────────
   # MONITORING STACK
   # ─────────────────────────────────────────────────────────────

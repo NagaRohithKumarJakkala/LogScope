@@ -129,7 +129,7 @@ generate: ## Generate test data: Edge Agent → Ingestion → ClickHouse → Por
 	$(PYTHON) scripts/generate-e2e-data.py
 
 generate-demo: ## Generate larger dataset with multiple tenants
-	$(PYTHON) scripts/generate-e2e-data.py --multi-tenant --count 30000
+	$(PYTHON) scripts/generate-e2e-data.py --multi-tenant --count 50000
 
 test: ## Run ingestion layer integration tests
 	cd ingestion-layer/tests && $(PYTHON) -m pytest -v --tb=short

@@ -24,8 +24,8 @@ The edge agent is a lightweight **sidecar container** that runs alongside your a
                                             │ TCP :9000
                                             ▼
                                   ┌─────────────────────┐
-                                  │  Central Backend     │
-                                  │  (Ingestion Layer)   │
+                                  │  Central Backend    │
+                                  │  (Ingestion Layer)  │
                                   └─────────────────────┘
 ```
 

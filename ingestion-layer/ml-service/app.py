@@ -26,6 +26,7 @@ from functools import lru_cache
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
+import joblib
 from fastapi import FastAPI
 from pydantic import BaseModel
 from sklearn.ensemble import IsolationForest
@@ -269,6 +270,93 @@ _milvus = MilvusVectorStore(
     vector_dim=EMBED_DIM + 4,
 )
 
+class MLPredictor:
+    def __init__(self, model_dir="/models"):
+        self.model_dir = model_dir
+        self.risk_model = None
+        self.cause_model = None
+        self.latency_model = None
+        self.cause_encoder = None
+        self.feature_importances = None
+        self.load_models()
+
+    def load_models(self):
+        try:
+            if os.path.exists(os.path.join(self.model_dir, "risk_model.pkl")):
+                self.risk_model = joblib.load(os.path.join(self.model_dir, "risk_model.pkl"))
+                self.cause_model = joblib.load(os.path.join(self.model_dir, "cause_model.pkl"))
+                self.latency_model = joblib.load(os.path.join(self.model_dir, "latency_model.pkl"))
+                self.cause_encoder = joblib.load(os.path.join(self.model_dir, "cause_encoder.pkl"))
+                self.feature_importances = joblib.load(os.path.join(self.model_dir, "feature_importances.pkl"))
+                log.info("Successfully loaded ML models from %s", self.model_dir)
+        except Exception as e:
+            log.error("Failed to load models: %s", e)
+
+    def get_models(self):
+        if self.risk_model is None:
+            self.load_models()
+        return self.risk_model, self.cause_model, self.latency_model, self.cause_encoder
+
+_ml_predictor = MLPredictor()
+
+def extract_feature_vector(payload: Dict[str, Any]) -> List[float]:
+    vol = payload.get("volume_features", {})
+    rate = payload.get("rate_features", {})
+    lat = payload.get("latency_features", {})
+    gc = payload.get("gc_features", {})
+    dep = payload.get("dependency_features", {})
+    dist = payload.get("distribution_features", {})
+    cats = payload.get("category_distribution", {})
+    sec = payload.get("security_features", {})
+
+    features = []
+    # Volume (4)
+    features.append(float(vol.get("event_count", 0)))
+    features.append(float(vol.get("error_count", 0)))
+    features.append(float(vol.get("warn_count", 0)))
+    features.append(float(vol.get("trace_count_distinct", 0)))
+    # Rate (4)
+    features.append(float(rate.get("error_rate", 0.0)))
+    features.append(float(rate.get("error_velocity", 0.0)))
+    features.append(float(rate.get("stack_trace_ratio", 0.0)))
+    features.append(float(rate.get("server_error_rate", 0.0)))
+    # Latency (5)
+    features.append(float(lat.get("latency_avg_ms", 0.0)))
+    features.append(float(lat.get("latency_p50_ms", 0.0)))
+    features.append(float(lat.get("latency_p95_ms", 0.0)))
+    features.append(float(lat.get("latency_p99_ms", 0.0)))
+    features.append(float(lat.get("latency_p99_p50_ratio", 1.0)))
+    # GC (3)
+    features.append(float(gc.get("gc_event_count", 0)))
+    features.append(float(gc.get("gc_pause_max_ms", 0.0)))
+    features.append(float(gc.get("gc_pause_avg_ms", 0.0)))
+    # Dependency (3)
+    features.append(float(dep.get("connection_failure_count", 0)))
+    features.append(float(dep.get("connection_wait_avg_ms", 0.0)))
+    features.append(float(dep.get("retry_total", 0)))
+    # Distribution (4)
+    features.append(float(dist.get("severity_entropy", 1.0)))
+    features.append(float(dist.get("exception_type_cardinality", 0)))
+    features.append(float(dist.get("log_body_size_avg_bytes", 0.0)))
+    features.append(float(dist.get("log_body_size_p95_bytes", 0.0)))
+    # Category distribution (17)
+    CATEGORY_NAMES = [
+        "gc_event", "oom_error", "connection_timeout", "connection_refused",
+        "connection_pool_wait", "db_query_error", "auth_failure", "permission_denied",
+        "http_client_error", "http_server_error", "thread_pool_exhaustion",
+        "circuit_breaker_open", "retry_exhausted", "stack_trace",
+        "startup_shutdown", "health_check", "normal_operation"
+    ]
+    for c in CATEGORY_NAMES:
+        features.append(float(cats.get(c, 0.0)))
+    # Security (1)
+    features.append(float(sec.get("security_event_count", 0)))
+
+    # Semantic Embedding (8) fallback
+    for _ in range(8):
+        features.append(0.0)
+
+    return features
 
 def _safe_event_defaults(event: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(event)
@@ -400,7 +488,6 @@ def enrich_log_event(event: Dict[str, Any]) -> Dict[str, Any]:
         log.warning("ML enrichment failure; fail-open fallback (%s)", exc)
         return _fail_open(event, "unexpected_error")
 
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("ML service started. embedding_backend=%s", _embed.backend)
@@ -420,33 +507,95 @@ app = FastAPI(
 async def enrich_log(req: EnrichRequest) -> Dict[str, Any]:
     return enrich_log_event(req.payload)
 
+from fastapi import Body
 
 @app.post("/predict")
-async def predict_compat(payload: Dict[str, Any]) -> Dict[str, Any]:
-    # Legacy compatibility endpoint: always fail-open-safe payload.
+async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     tenant_id = str(payload.get("tenant_id") or "default")
     service_name = str(payload.get("service_name") or "unknown")
     window_start = _safe_int(payload.get("window_start_epoch_ms"), int(time.time() * 1000))
     window_end = _safe_int(payload.get("window_end_epoch_ms"), window_start)
-    return {
-        "prediction_id": str(uuid.uuid4()),
-        "tenant_id": tenant_id,
-        "service_name": service_name,
-        "window_start_epoch_ms": window_start,
-        "window_end_epoch_ms": window_end,
-        "predicted_at_epoch_ms": int(time.time() * 1000),
-        "risk_score": 0.0,
-        "risk_level": "low",
-        "predicted_class": "normal",
-        "class_confidence": 0.0,
-        "latency_forecast_ms": 0.0,
-        "slo_breach": False,
-        "slo_breach_risk": 0.0,
-        "top_features": {},
-        "model_version": "drain-iforest-v1",
-        "inference_succeeded": False,
-        "error_message": "legacy_predict_endpoint_fail_open",
-    }
+
+    risk_model, cause_model, latency_model, cause_encoder = _ml_predictor.get_models()
+    if risk_model is None:
+        # Fallback to fail-open
+        return {
+            "prediction_id": str(uuid.uuid4()),
+            "tenant_id": tenant_id,
+            "service_name": service_name,
+            "window_start_epoch_ms": window_start,
+            "window_end_epoch_ms": window_end,
+            "predicted_at_epoch_ms": int(time.time() * 1000),
+            "risk_score": 0.0,
+            "risk_level": "low",
+            "predicted_class": "normal",
+            "class_confidence": 0.0,
+            "latency_forecast_ms": 0.0,
+            "slo_breach": False,
+            "slo_breach_risk": 0.0,
+            "top_features": {},
+            "model_version": "fail_open_no_models",
+            "inference_succeeded": False,
+            "error_message": "models_not_loaded",
+        }
+
+    try:
+        vec = extract_feature_vector(payload)
+        X = np.array([vec], dtype=np.float32)
+        
+        # Risk (Binary)
+        risk_score = float(risk_model.predict_proba(X)[0, 1])
+        risk_level = "high" if risk_score > 0.8 else "medium" if risk_score > 0.5 else "low"
+        
+        # Cause (Multiclass)
+        cause_pred = cause_model.predict(X)[0]
+        cause_probs = cause_model.predict_proba(X)[0]
+        class_confidence = float(np.max(cause_probs))
+        predicted_class = cause_encoder.inverse_transform([cause_pred])[0]
+        
+        # Latency (Regression)
+        latency_forecast = float(latency_model.predict(X)[0])
+
+        return {
+            "prediction_id": str(uuid.uuid4()),
+            "tenant_id": tenant_id,
+            "service_name": service_name,
+            "window_start_epoch_ms": window_start,
+            "window_end_epoch_ms": window_end,
+            "predicted_at_epoch_ms": int(time.time() * 1000),
+            "risk_score": risk_score,
+            "risk_level": risk_level,
+            "predicted_class": predicted_class,
+            "class_confidence": class_confidence,
+            "latency_forecast_ms": latency_forecast,
+            "slo_breach": latency_forecast > 1000,
+            "slo_breach_risk": risk_score,
+            "top_features": _ml_predictor.feature_importances or {},
+            "model_version": "lightgbm-v2",
+            "inference_succeeded": True,
+            "error_message": "",
+        }
+    except Exception as e:
+        log.error("Inference failed: %s", e)
+        return {
+            "prediction_id": str(uuid.uuid4()),
+            "tenant_id": tenant_id,
+            "service_name": service_name,
+            "window_start_epoch_ms": window_start,
+            "window_end_epoch_ms": window_end,
+            "predicted_at_epoch_ms": int(time.time() * 1000),
+            "risk_score": 0.0,
+            "risk_level": "low",
+            "predicted_class": "normal",
+            "class_confidence": 0.0,
+            "latency_forecast_ms": 0.0,
+            "slo_breach": False,
+            "slo_breach_risk": 0.0,
+            "top_features": {},
+            "model_version": "fail_open_error",
+            "inference_succeeded": False,
+            "error_message": str(e),
+        }
 
 
 @app.post("/train")

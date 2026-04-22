@@ -22,6 +22,7 @@ export async function GET(request: Request) {
       dlqResult,
       volumeSpikeResult,
       recentBurstResult,
+      mlRiskResult,
     ] = await Promise.all([
       // High error rate per service (last 1h)
       queryClickHouse(`
@@ -111,6 +112,25 @@ export async function GET(request: Request) {
         HAVING burst_count > 3
         ORDER BY burst_count DESC
         LIMIT 5
+      `),
+      // ML-predicted high-risk services (last 1h)
+      queryClickHouse(`
+        SELECT
+          service_name,
+          max(predicted_at) as last_seen,
+          argMax(risk_score, predicted_at) as risk_score,
+          argMax(risk_level, predicted_at) as risk_level,
+          argMax(predicted_class, predicted_at) as predicted_class,
+          argMax(class_confidence, predicted_at) as class_confidence,
+          argMax(slo_breach, predicted_at) as slo_breach,
+          argMax(latency_forecast_ms, predicted_at) as latency_forecast_ms
+        FROM telemetry.ml_predictions
+        WHERE predicted_at > now() - INTERVAL 1 HOUR AND ${tc}
+          AND inference_succeeded = 1
+        GROUP BY service_name
+        HAVING risk_score > 0.7
+        ORDER BY risk_score DESC
+        LIMIT 10
       `),
     ])
 
@@ -229,6 +249,32 @@ export async function GET(request: Request) {
           lastTriggered: row.last_seen,
           enabled: true,
           notificationChannels: ["PagerDuty", "Slack"],
+        })
+      }
+    }
+
+    // ML prediction alerts (proactive risk-based)
+    for (const row of mlRiskResult.data as any[]) {
+      const risk = Number(row.risk_score)
+      const confidence = Number(row.class_confidence)
+      const riskLevel = String(row.risk_level || "high")
+      const predictedClass = String(row.predicted_class || "unknown")
+      const forecastMs = Math.round(Number(row.latency_forecast_ms || 0))
+      const sloBreach = Number(row.slo_breach || 0) === 1
+
+      const already = alerts.some((a) => a.service === row.service_name && a.name === "ML Risk Prediction")
+      if (!already) {
+        alerts.push({
+          id: `ch-ml-${row.service_name}`,
+          name: "ML Risk Prediction",
+          description: `${(risk * 100).toFixed(0)}% incident risk predicted (${riskLevel}) — likely cause: ${predictedClass} (${(confidence * 100).toFixed(0)}% confidence), forecast p95: ${forecastMs}ms${sloBreach ? " (SLO breach risk)" : ""}`,
+          severity: risk >= 0.85 ? "critical" : "warning",
+          status: "firing",
+          service: row.service_name,
+          condition: `risk_score > 0.7 over 1h`,
+          lastTriggered: row.last_seen,
+          enabled: true,
+          notificationChannels: risk >= 0.85 ? ["PagerDuty", "Slack"] : ["Slack"],
         })
       }
     }

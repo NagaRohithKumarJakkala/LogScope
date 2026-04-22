@@ -3,11 +3,12 @@
 # Create Redpanda Topics for IDOP Ingestion Layer
 #
 # Topics:
-#   telemetry-hot   — Fast ML/Alerts path (NVMe, low latency)
-#   telemetry-cold  — Bulk log storage path (S3 tiered)
-#   telemetry-dlq   — Dead letter queue (7-day retention)
+#   telemetry-hot         — Fast ML/Alerts path (NVMe, low latency)
+#   telemetry-cold        — Bulk log storage path (S3 tiered)
+#   telemetry-dlq         — Dead letter queue (7-day retention)
 #   telemetry-ml-features — Flink → ML pipeline
-#   alerts-critical — Flink → AlertManager
+#   alerts-critical       — Flink → AlertManager
+#   ml-predictions        — Flink MLInferenceFunction → ClickHouse + Frontend
 # ─────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -66,6 +67,15 @@ rpk topic create alerts-critical \
     --topic-config retention.ms=604800000 \
     --topic-config compression.type=snappy \
     || echo "  (topic alerts-critical may already exist)"
+
+# ML Predictions — Flink MLInferenceFunction → ClickHouse + Frontend dashboard
+rpk topic create ml-predictions \
+    --brokers "${BROKER}" \
+    --partitions 6 \
+    --replicas "${REPLICATION}" \
+    --topic-config retention.ms=86400000 \
+    --topic-config compression.type=snappy \
+    || echo "  (topic ml-predictions may already exist)"
 
 echo "==> All topics created successfully."
 rpk topic list --brokers "${BROKER}"

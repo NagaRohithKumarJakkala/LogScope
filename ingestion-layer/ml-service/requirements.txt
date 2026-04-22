@@ -1,0 +1,13 @@
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+lightgbm==4.3.0
+scikit-learn==1.4.2
+pandas==2.2.2
+numpy==1.26.4
+joblib==1.4.0
+requests==2.32.2
+pydantic==2.7.1
+clickhouse-connect==0.7.16
+redis==5.0.4
+sentence-transformers==2.7.0
+evidently==0.4.24

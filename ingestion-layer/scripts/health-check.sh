@@ -52,6 +52,10 @@ echo "── Apache Flink ──"
 check_service "Flink Web UI" "http://localhost:8081/overview" || ((failures++))
 
 echo ""
+echo "── ML Serving ──"
+check_service "ML Service" "http://localhost:8000/health" || ((failures++))
+
+echo ""
 echo "── Monitoring ──"
 check_service "Prometheus" "http://localhost:9090/-/healthy" || ((failures++))
 check_service "Grafana" "http://localhost:3000/api/health" || ((failures++))

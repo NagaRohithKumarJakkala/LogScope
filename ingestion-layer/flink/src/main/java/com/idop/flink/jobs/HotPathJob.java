@@ -3,15 +3,12 @@ package com.idop.flink.jobs;
 import com.idop.flink.functions.ErrorRateAggregator;
 import com.idop.flink.functions.MLFeatureAggregator;
 import com.idop.flink.functions.AnomalyContextEnricher;
-import com.idop.flink.functions.AsyncMLInferenceFunction;
 import com.idop.flink.functions.TelemetryTimestampExtractor;
 import com.idop.flink.models.TelemetryEvent;
 import com.idop.flink.models.AlertEvent;
 import com.idop.flink.models.MLFeaturePayload;
-import com.idop.flink.models.PredictionPayload;
 import com.idop.flink.serialization.TelemetryDeserializer;
 import com.idop.flink.serialization.MLFeatureSerializer;
-import com.idop.flink.serialization.PredictionSerializer;
 import com.idop.flink.serialization.AlertSerializer;
 
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -20,7 +17,6 @@ import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
-import org.apache.flink.streaming.api.datastream.AsyncDataStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
@@ -29,12 +25,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 /**
- * Hot Path Streaming Job — Triple Window Architecture.
+ * Hot Path Streaming Job — Dual Window Architecture.
  *
- * The single telemetry-hot source fans out into three parallel streams:
+ * The single telemetry-hot source fans out into two parallel streams:
  *
  *   1. ALERT PATH      (1-minute tumbling windows)
  *      → ErrorRateAggregator → alerts-critical topic
@@ -43,11 +38,6 @@ import java.util.concurrent.TimeUnit;
  *   2. ML FEATURE PATH (5-minute tumbling windows)
  *      → MLFeatureAggregator → AnomalyContextEnricher → telemetry-ml-features topic
  *      Purpose: 41-dimensional feature vectors for ML inference
- *
- *   3. ML INFERENCE PATH (from enriched ML features)
- *      → AsyncDataStream + AsyncMLInferenceFunction (HTTP → Python ML service)
- *      → ml-predictions topic
- *      Purpose: Real-time incident risk, root cause, and latency forecast predictions
  *
  * REQ-2.5:  Event-time tumbling windows for error rate alerting
  * REQ-2.7:  ClickHouse context enrichment for anomalous windows
@@ -136,38 +126,6 @@ public class HotPathJob {
         enriched.sinkTo(mlFeaturesSink).name("ml-features-sink");
 
         // ════════════════════════════════════════════════════
-        // PATH 3: Async ML Inference Stream
-        // Uses AsyncDataStream to prevent task thread blocking when the
-        // ML service slows down. Timeouts and bounded in-flight requests
-        // avoid head-of-line blocking and unbounded backpressure.
-        // ════════════════════════════════════════════════════
-        String mlServiceUrl = params.get("ml-service-url", "http://ml-service-lb:8000");
-        String predictionsTopic = params.get("predictions-topic", "ml-predictions");
-        int mlTimeoutMs = params.getInt("ml-timeout-ms", 2000);
-        int mlMaxConcurrentRequests = params.getInt("ml-max-concurrent-requests", 128);
-
-        DataStream<PredictionPayload> predictions = AsyncDataStream.unorderedWait(
-                        enriched,
-                        new AsyncMLInferenceFunction(mlServiceUrl, mlTimeoutMs),
-                        mlTimeoutMs,
-                        TimeUnit.MILLISECONDS,
-                        mlMaxConcurrentRequests
-                )
-                .name("ml-inference-async");
-
-        KafkaSink<PredictionPayload> predictionsSink = KafkaSink.<PredictionPayload>builder()
-                .setBootstrapServers(brokers)
-                .setRecordSerializer(
-                        KafkaRecordSerializationSchema.builder()
-                                .setTopic(predictionsTopic)
-                                .setValueSerializationSchema(new PredictionSerializer())
-                                .build()
-                )
-                .build();
-
-        predictions.sinkTo(predictionsSink).name("predictions-sink");
-
-        // ════════════════════════════════════════════════════
         // Kafka Sink: Alerts → alerts-critical
         // ════════════════════════════════════════════════════
         KafkaSink<AlertEvent> alertsSink = KafkaSink.<AlertEvent>builder()
@@ -183,10 +141,7 @@ public class HotPathJob {
         alerts.sinkTo(alertsSink).name("alerts-sink");
 
         LOG.info(
-                "IDOP Hot Path Job configured: 1-min alerts + 5-min ML features + async ML inference " +
-                        "(timeout={}ms, maxConcurrent={}). Starting...",
-                mlTimeoutMs,
-                mlMaxConcurrentRequests
+                "IDOP Hot Path Job configured: 1-min alerts + 5-min ML features. Starting..."
         );
         env.execute("IDOP Hot Path Pipeline");
     }

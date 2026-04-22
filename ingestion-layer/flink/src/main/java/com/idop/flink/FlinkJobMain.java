@@ -28,6 +28,7 @@ public class FlinkJobMain {
                 HotPathJob.run(params);
                 break;
             default:
+                // removed ml-enrichment
                 LOG.error("Unknown job name: {}. Supported: hot-path", jobName);
                 System.exit(1);
         }

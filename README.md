@@ -104,7 +104,9 @@
 8. **Redpanda** — durable Kafka topics: `telemetry-hot`, `telemetry-cold`, `telemetry-dlq`, `telemetry-ml-features`, `alerts-critical`
 9. **ClickHouse** (cold path) — Kafka Engine → Materialized View → MergeTree with bloom filters + RED metrics MV
 10. **Flink** (hot path) — windowed aggregation → `telemetry-ml-features` + `alerts-critical`
-11. **Prototype_Frontend** — Next.js frontend queries ClickHouse (logs/traces), Prometheus (metrics), Alertmanager (alerts), and Flink (job status) with per-tenant filtering and 30 s auto-refresh
+11. **ML Pipeline** — consumes only `telemetry-ml-features` and stores processed vectors in Milvus
+<!-- removed ml-enrichment -->
+12. **Prototype_Frontend** — Next.js frontend queries ClickHouse (logs/traces), Prometheus (metrics), Alertmanager (alerts), and Flink (job status) with per-tenant filtering and 30 s auto-refresh
 
 ## Quick Start
 
@@ -177,6 +179,7 @@ REDPANDA_CONSOLE_HOST_PORT=28080 LEGACY_SERVER_HOST_PORT=28084 docker compose up
 | Envoy Admin | http://localhost:9901/ready | |
 | Redpanda Console | http://localhost:${REDPANDA_CONSOLE_HOST_PORT:-8080} | Kafka topic UI |
 | ClickHouse HTTP | http://localhost:8123 | SQL queries |
+| Milvus gRPC | `localhost:${MILVUS_PORT:-19530}` | Vector storage for processed ML vectors |
 | Flink Web UI | http://localhost:8081 | Job dashboard |
 | Prometheus | http://localhost:9090 | |
 | Grafana | http://localhost:3000 | admin / admin |

@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS telemetry_staging.kafka_telemetry_cold
 
     -- Vector Aggregator enrichments
     ml_features         String,
+    anomaly_score       Float64,
     is_anomalous        UInt8,
     anomaly_reason      String,
     is_metric           UInt8,

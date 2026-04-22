@@ -46,6 +46,7 @@ check_service "Schema Registry" "http://localhost:18081/subjects" || ((failures+
 echo ""
 echo "── ClickHouse ──"
 check_service "ClickHouse HTTP" "http://localhost:8123/ping" || ((failures++))
+check_service "Milvus HTTP" "http://localhost:${MILVUS_HTTP_PORT:-9091}/healthz" || ((failures++))
 
 echo ""
 echo "── Apache Flink ──"

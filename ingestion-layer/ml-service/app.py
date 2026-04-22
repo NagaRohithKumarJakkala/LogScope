@@ -1,554 +1,503 @@
-"""
-IDOP ML Prediction Service
-==========================
-FastAPI microservice exposing real-time ML inference for the IDOP pipeline.
+"""IDOP async ML enrichment service.
 
-Architectural upgrades in this version:
-  - Externalized model serving (already decoupled from Flink JVM)
-  - Redis-backed online feature store for 1-2h rolling context
-  - Semantic embedding projection from contextual log text (MiniLM with fallback)
-  - Runtime risk adjustment using online context (no heavy SQL on hot path)
+Implements REQ-3.1..3.4 in a fail-open manner:
+- Streaming Drain template extraction
+- all-MiniLM-L6-v2 embeddings (hash fallback)
+- Feature fusion with telemetry context
+- Isolation Forest anomaly scoring (+ optional frequency z-score)
+
+If any stage fails, returns safe defaults and never blocks ingestion.
 """
+
+from __future__ import annotations
 
 import hashlib
 import json
 import logging
 import os
+import re
+import threading
 import time
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
-import joblib
 import numpy as np
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI
+from pydantic import BaseModel
+from sklearn.ensemble import IsolationForest
+from sklearn.feature_extraction.text import HashingVectorizer
 
-from feature_store import FeatureStore
-from train import (
-    CATEGORY_NAMES,
-    FEATURE_NAMES,
-    MODEL_VERSION,
-    SEMANTIC_FEATURE_NAMES,
-    train_all_models,
-)
+from drain import DrainTemplateMiner
+from milvus_store import MilvusVectorStore
 
 log = logging.getLogger("idop.ml-service")
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-# ── Configuration ─────────────────────────────────────────────────────────────
-MODEL_DIR = Path(os.getenv("MODEL_DIR", "/models"))
-CLICKHOUSE_URL = os.getenv("CLICKHOUSE_URL", "http://clickhouse:8123")
-CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
-CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "changeme")
-SLO_LATENCY_MS = float(os.getenv("SLO_LATENCY_MS", "1000"))
-
-REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
-FEATURE_STORE_TTL_SEC = int(os.getenv("FEATURE_STORE_TTL_SEC", "7200"))
-FEATURE_STORE_HISTORY_SIZE = int(os.getenv("FEATURE_STORE_HISTORY_SIZE", "48"))
-
-ENABLE_SEMANTIC_EMBEDDINGS = os.getenv("ENABLE_SEMANTIC_EMBEDDINGS", "true").lower() == "true"
+EMBED_DIM = 384
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "sentence-transformers/all-MiniLM-L6-v2")
+ENABLE_MINILM = os.getenv("ENABLE_SEMANTIC_EMBEDDINGS", "true").lower() == "true"
+MAX_STAGE_MS = int(os.getenv("ML_MAX_STAGE_MS", "50"))
+ISO_CONTAMINATION = float(os.getenv("ISO_CONTAMINATION", "0.05"))
+ISO_WARMUP_SAMPLES = int(os.getenv("ISO_WARMUP_SAMPLES", "256"))
+ISO_REFIT_INTERVAL_SEC = int(os.getenv("ISO_REFIT_INTERVAL_SEC", "300"))
+FREQ_Z_THRESHOLD = float(os.getenv("FREQ_Z_THRESHOLD", "3.0"))
+MILVUS_ENABLED = os.getenv("MILVUS_ENABLED", "true").lower() == "true"
+MILVUS_HOST = os.getenv("MILVUS_HOST", "milvus")
+MILVUS_PORT = int(os.getenv("MILVUS_PORT", "19530"))
+MILVUS_COLLECTION = os.getenv("MILVUS_COLLECTION", "telemetry_log_vectors")
 
-# ── In-memory model/service state ─────────────────────────────────────────────
-_models: Dict[str, Any] = {}
-_metadata: Dict[str, Any] = {}
-_feature_store = FeatureStore(
-    redis_url=REDIS_URL,
-    ttl_seconds=FEATURE_STORE_TTL_SEC,
-    history_size=FEATURE_STORE_HISTORY_SIZE,
+_NOISE_FIELDS = {
+    "timestamp",
+    "trace_id",
+    "span_id",
+    "parent_span_id",
+    "request_id",
+    "pipeline_ts",
+    "deployment_id",
+    "aggregator_received_at",
+}
+
+_UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\b")
+_HEX_RE = re.compile(r"\b[0-9a-fA-F]{12,}\b")
+_NUM_RE = re.compile(r"\b\d+\b")
+_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+
+def _safe_float(v: Any, default: float = 0.0) -> float:
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def _safe_int(v: Any, default: int = 0) -> int:
+    try:
+        return int(v)
+    except Exception:
+        return default
+
+
+def _severity_num(event: Dict[str, Any]) -> int:
+    if "severity_number" in event:
+        return _safe_int(event.get("severity_number"), 9)
+    sev = str(event.get("severity_text") or event.get("severity") or "INFO").upper()
+    mapping = {"TRACE": 1, "DEBUG": 5, "INFO": 9, "WARN": 13, "WARNING": 13, "ERROR": 17, "CRITICAL": 21, "FATAL": 24}
+    return mapping.get(sev, 9)
+
+
+def _sanitize_text(text: str) -> str:
+    t = _UUID_RE.sub("<*>", text)
+    t = _IP_RE.sub("<*>", t)
+    t = _HEX_RE.sub("<*>", t)
+    t = _NUM_RE.sub("<*>", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def normalize_log(event: Dict[str, Any]) -> str:
+    level = str(event.get("severity_text") or event.get("severity") or "INFO").upper()
+    service = str(event.get("service_name") or "unknown")
+    body = _sanitize_text(str(event.get("body") or event.get("message") or ""))
+
+    parts: List[str] = [f"level={level}", f"service={service}"]
+    if body:
+        parts.append(f"msg={body}")
+
+    for key in sorted(event.keys()):
+        if key in _NOISE_FIELDS or key in {"body", "message", "severity_text", "severity", "service_name", "ml_features"}:
+            continue
+        value = event.get(key)
+        if value is None or value == "" or isinstance(value, (dict, list)):
+            continue
+        parts.append(f"{key}={_sanitize_text(str(value))}")
+    return " ".join(parts)[:2048]
+
+
+def _template_id(template: str) -> str:
+    return hashlib.sha1(template.encode("utf-8", errors="ignore")).hexdigest()
+
+
+class EmbeddingEngine:
+    def __init__(self) -> None:
+        self.backend = "hash"
+        self._st = None
+        self._hash = HashingVectorizer(
+            n_features=EMBED_DIM,
+            alternate_sign=False,
+            norm=None,
+            lowercase=True,
+            token_pattern=r"(?u)\b\w+\b",
+        )
+        if ENABLE_MINILM:
+            try:
+                from sentence_transformers import SentenceTransformer  # type: ignore
+
+                self._st = SentenceTransformer(EMBEDDING_MODEL_NAME, device="cpu")
+                self.backend = "all-MiniLM-L6-v2"
+                log.info("Embedding backend=%s", self.backend)
+            except Exception as exc:
+                self.backend = "hash"
+                log.warning("MiniLM unavailable; fallback hash embedding (%s)", exc)
+
+    @lru_cache(maxsize=8192)
+    def embed(self, text: str) -> Tuple[float, ...]:
+        if self._st is not None:
+            vec = self._st.encode([text], convert_to_numpy=True, normalize_embeddings=True)[0]
+            return tuple(np.asarray(vec, dtype=np.float32).tolist())
+        dense = self._hash.transform([text]).toarray()[0].astype(np.float32)
+        norm = float(np.linalg.norm(dense))
+        if norm > 0:
+            dense = dense / norm
+        return tuple(dense.tolist())
+
+
+@dataclass
+class FreqState:
+    timestamps: Deque[float]
+    samples: Deque[float]
+    last_snapshot_ts: float
+
+
+class FrequencyTracker:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._states: Dict[str, FreqState] = {}
+
+    def update(self, key: str, now_ts: float) -> Tuple[float, bool]:
+        with self._lock:
+            state = self._states.get(key)
+            if state is None:
+                state = FreqState(deque(maxlen=4096), deque(maxlen=240), 0.0)
+                self._states[key] = state
+
+            cutoff = now_ts - 300.0
+            while state.timestamps and state.timestamps[0] < cutoff:
+                state.timestamps.popleft()
+            state.timestamps.append(now_ts)
+            current_count = float(len(state.timestamps))
+
+            if now_ts - state.last_snapshot_ts >= 5.0:
+                state.samples.append(current_count)
+                state.last_snapshot_ts = now_ts
+
+            if len(state.samples) < 10:
+                return 0.0, False
+
+            arr = np.asarray(state.samples, dtype=np.float32)
+            mu = float(arr.mean())
+            sigma = float(arr.std())
+            if sigma <= 1e-6:
+                return 0.0, False
+            z = (current_count - mu) / sigma
+            return z, z >= FREQ_Z_THRESHOLD and current_count >= 8.0
+
+
+class IsolationScorer:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._model: Optional[IsolationForest] = None
+        self._buffer: Deque[np.ndarray] = deque(maxlen=8192)
+        self._fit_inflight = False
+        self._last_fit = 0.0
+
+    def _fit_async(self, matrix: np.ndarray) -> None:
+        def _fit() -> None:
+            try:
+                model = IsolationForest(
+                    n_estimators=120,
+                    contamination=max(0.001, min(0.49, ISO_CONTAMINATION)),
+                    random_state=42,
+                    n_jobs=1,
+                )
+                model.fit(matrix)
+                with self._lock:
+                    self._model = model
+                    self._last_fit = time.time()
+            except Exception as exc:
+                log.warning("IsolationForest fit failed: %s", exc)
+            finally:
+                with self._lock:
+                    self._fit_inflight = False
+
+        threading.Thread(target=_fit, daemon=True).start()
+
+    def update_and_score(self, vec: np.ndarray) -> Tuple[float, bool, str]:
+        now = time.time()
+        with self._lock:
+            self._buffer.append(vec.copy())
+            if (
+                len(self._buffer) >= ISO_WARMUP_SAMPLES
+                and not self._fit_inflight
+                and (self._model is None or now - self._last_fit >= ISO_REFIT_INTERVAL_SEC)
+            ):
+                self._fit_inflight = True
+                matrix = np.vstack(self._buffer)
+                self._fit_async(matrix)
+
+            model = self._model
+
+        if model is None:
+            return 0.0, False, "warmup"
+
+        try:
+            x = vec.reshape(1, -1)
+            raw = float(model.decision_function(x)[0])
+            pred = int(model.predict(x)[0])
+            score = float(1.0 / (1.0 + np.exp(4.0 * raw)))
+            return score, pred == -1, "ok"
+        except Exception as exc:
+            log.warning("IsolationForest inference failed: %s", exc)
+            return 0.0, False, "iforest_error"
+
+
+class EnrichRequest(BaseModel):
+    payload: Dict[str, Any]
+
+
+_drain = DrainTemplateMiner(similarity_threshold=0.55)
+_embed = EmbeddingEngine()
+_iforest = IsolationScorer()
+_freq = FrequencyTracker()
+_milvus = MilvusVectorStore(
+    enabled=MILVUS_ENABLED,
+    host=MILVUS_HOST,
+    port=MILVUS_PORT,
+    collection_name=MILVUS_COLLECTION,
+    vector_dim=EMBED_DIM + 4,
 )
 
-_embedding_model: Optional[Any] = None
-_embedding_backend = "disabled"
 
-
-def _load_models() -> bool:
-    """Load all artifacts from MODEL_DIR. Returns True on success."""
-    global _models, _metadata
-    required = ["risk_model.pkl", "cause_model.pkl", "latency_model.pkl", "cause_encoder.pkl"]
-    if not all((MODEL_DIR / f).exists() for f in required):
-        return False
-
-    try:
-        _models["risk"] = joblib.load(MODEL_DIR / "risk_model.pkl")
-        _models["cause"] = joblib.load(MODEL_DIR / "cause_model.pkl")
-        _models["latency"] = joblib.load(MODEL_DIR / "latency_model.pkl")
-        _models["cause_encoder"] = joblib.load(MODEL_DIR / "cause_encoder.pkl")
-
-        imp_path = MODEL_DIR / "feature_importances.pkl"
-        _models["feature_importances"] = joblib.load(imp_path) if imp_path.exists() else {}
-
-        meta_path = MODEL_DIR / "metadata.json"
-        if meta_path.exists():
-            with open(meta_path) as fh:
-                _metadata.update(json.load(fh))
-
-        if "feature_count" not in _metadata:
-            n_features = getattr(_models["risk"], "n_features_in_", len(FEATURE_NAMES))
-            _metadata["feature_count"] = int(n_features)
-
-        log.info(
-            "Models loaded (version=%s, feature_count=%s)",
-            _metadata.get("model_version", "?"),
-            _metadata.get("feature_count"),
-        )
-        return True
-    except Exception as exc:
-        log.error("Failed to load models: %s", exc)
-        return False
-
-
-def _init_embedding_model() -> None:
-    global _embedding_model, _embedding_backend
-
-    if not ENABLE_SEMANTIC_EMBEDDINGS or len(SEMANTIC_FEATURE_NAMES) == 0:
-        _embedding_backend = "disabled"
-        _embedding_model = None
-        return
-
-    try:
-        from sentence_transformers import SentenceTransformer  # type: ignore
-
-        _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
-        _embedding_backend = "sentence-transformers"
-        log.info("Semantic embedder initialized: %s", EMBEDDING_MODEL_NAME)
-    except Exception as exc:
-        _embedding_model = None
-        _embedding_backend = "hash-fallback"
-        log.warning(
-            "Could not initialize semantic embedder (%s). Falling back to deterministic hash embedding.",
-            exc,
-        )
-
-
-def _align_vector_for_model(fvec: np.ndarray) -> np.ndarray:
-    """Align inference vector width to loaded model feature-count for compatibility."""
-    expected = int(_metadata.get("feature_count", len(FEATURE_NAMES)))
-    current = int(fvec.shape[1])
-
-    if current == expected:
-        return fvec
-    if current > expected:
-        return fvec[:, :expected]
-
-    pad = np.zeros((1, expected - current), dtype=np.float32)
-    return np.concatenate([fvec, pad], axis=1)
-
-
-def _project_dense_vector(vec: np.ndarray, target_dim: int) -> np.ndarray:
-    if target_dim <= 0:
-        return np.array([], dtype=np.float32)
-    if vec.size == target_dim:
-        return vec.astype(np.float32)
-
-    buckets = np.array_split(vec.astype(np.float32), target_dim)
-    reduced = np.array([float(np.mean(b)) if b.size > 0 else 0.0 for b in buckets], dtype=np.float32)
-    return reduced
-
-
-def _hash_embedding(texts: List[str], target_dim: int) -> np.ndarray:
-    if target_dim <= 0:
-        return np.array([], dtype=np.float32)
-    out = np.zeros(target_dim, dtype=np.float32)
-    for text in texts:
-        for token in text.split():
-            digest = hashlib.sha256(token.encode("utf-8", errors="ignore")).digest()
-            idx = digest[0] % target_dim
-            sign = 1.0 if (digest[1] % 2 == 0) else -1.0
-            out[idx] += sign * (0.5 + (digest[2] / 255.0))
-
-    norm = float(np.linalg.norm(out))
-    if norm > 0:
-        out = out / norm
+def _safe_event_defaults(event: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(event)
+    out.setdefault("tenant_id", "default")
+    out.setdefault("service_name", "unknown")
+    out.setdefault("severity_text", "INFO")
+    out.setdefault("severity", str(out.get("severity_text", "INFO")).upper())
+    out.setdefault("severity_number", _severity_num(out))
+    out.setdefault("category", "otel-application")
+    out.setdefault("source_type", "otel")
+    out.setdefault("signal_type", "log")
+    out.setdefault("status_code", 0)
+    out.setdefault("error_class", "")
+    out.setdefault("duration_ms", -1.0)
+    out.setdefault("pii_masked", 1)
+    out.setdefault("is_metric", 0)
+    out.setdefault("is_security_flag", 0)
+    out.setdefault("resource_flat", "{}")
+    out.setdefault("aggregator_received_at", time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()))
+    out.setdefault("anomaly_reason", "")
     return out
+
+
+def _fail_open(event: Dict[str, Any], reason: str) -> Dict[str, Any]:
+    out = _safe_event_defaults(event)
+    ml_features = {
+        "template_id": "",
+        "embedding": [0.0] * EMBED_DIM,
+        "latency_ms": _safe_float(out.get("duration_ms"), 0.0),
+        "http_status": _safe_int(out.get("status_code"), 0),
+        "severity_num": _severity_num(out),
+        "is_error": _severity_num(out) >= 17,
+        "model_status": "fail_open",
+        "fail_open_reason": reason,
+    }
+    out["ml_features"] = json.dumps(ml_features, separators=(",", ":"))
+    out["anomaly_score"] = 0.0
+    out["is_anomalous"] = 0
+    out["anomaly_reason"] = ""
+    return out
+
+
+def _fused_vector(embedding: np.ndarray, event: Dict[str, Any]) -> np.ndarray:
+    latency_ms = max(0.0, _safe_float(event.get("duration_ms"), 0.0))
+    http_status = max(0.0, float(_safe_int(event.get("status_code"), 0)))
+    severity_num = float(_severity_num(event))
+    is_error = 1.0 if (severity_num >= 17.0 or http_status >= 500.0) else 0.0
+
+    # Light normalization to keep fused dimensions numerically stable.
+    tail = np.array(
+        [
+            min(latency_ms / 10000.0, 5.0),
+            min(http_status / 600.0, 2.0),
+            min(severity_num / 24.0, 2.0),
+            is_error,
+        ],
+        dtype=np.float32,
+    )
+    return np.concatenate([embedding.astype(np.float32), tail], axis=0)
+
+
+def enrich_log_event(event: Dict[str, Any]) -> Dict[str, Any]:
+    started = time.perf_counter()
+    try:
+        safe_event = _safe_event_defaults(event)
+        normalized = normalize_log(safe_event)
+        template = _drain.add_log_message(normalized)
+        template_id = _template_id(template)
+
+        embedding = np.asarray(_embed.embed(template), dtype=np.float32)
+        if embedding.shape[0] != EMBED_DIM:
+            return _fail_open(safe_event, "embedding_dimension_mismatch")
+
+        vec = _fused_vector(embedding, safe_event)
+        iso_score, iso_flag, iso_status = _iforest.update_and_score(vec)
+        z_score, z_flag = _freq.update(template_id, time.time())
+
+        freq_score = float(max(0.0, min(1.0, (z_score - 2.0) / 4.0)))
+        anomaly_score = float(max(iso_score, freq_score))
+        is_anomalous = bool(iso_flag or z_flag)
+        if iso_status != "ok" and not z_flag:
+            anomaly_score = 0.0
+            is_anomalous = False
+
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if elapsed_ms > MAX_STAGE_MS:
+            return _fail_open(safe_event, "stage_timeout")
+
+        severity_num = _severity_num(safe_event)
+        ml_features = {
+            "template_id": template_id,
+            "template": template,
+            "embedding": embedding.tolist(),
+            "latency_ms": max(0.0, _safe_float(safe_event.get("duration_ms"), 0.0)),
+            "http_status": _safe_int(safe_event.get("status_code"), 0),
+            "severity_num": severity_num,
+            "is_error": severity_num >= 17,
+            "frequency_zscore": round(float(z_score), 5),
+            "embedding_backend": _embed.backend,
+            "model_status": iso_status,
+        }
+        vector_stored = _milvus.store_vector(
+            tenant_id=str(safe_event.get("tenant_id") or "default"),
+            service_name=str(safe_event.get("service_name") or "unknown"),
+            trace_id=str(safe_event.get("trace_id") or "none"),
+            template_id=template_id,
+            event_ts_ms=int(time.time() * 1000),
+            vector=vec.tolist(),
+        )
+        ml_features["vector_store"] = "milvus"
+        ml_features["vector_store_status"] = "stored" if vector_stored else "failed_or_disabled"
+
+        out = dict(safe_event)
+        out["ml_features"] = json.dumps(ml_features, separators=(",", ":"))
+        out["anomaly_score"] = round(anomaly_score, 6)
+        out["is_anomalous"] = 1 if is_anomalous else 0
+        if is_anomalous:
+            reasons = []
+            if iso_flag:
+                reasons.append("isolation_forest")
+            if z_flag:
+                reasons.append("frequency_zscore")
+            out["anomaly_reason"] = "+".join(reasons)
+        else:
+            out["anomaly_reason"] = ""
+
+        return out
+    except Exception as exc:
+        log.warning("ML enrichment failure; fail-open fallback (%s)", exc)
+        return _fail_open(event, "unexpected_error")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _init_embedding_model()
-
-    if not _load_models():
-        log.info("No pre-trained models found; training from scratch on startup")
-        try:
-            meta = train_all_models(
-                model_dir=MODEL_DIR,
-                clickhouse_url=CLICKHOUSE_URL,
-                user=CLICKHOUSE_USER,
-                password=CLICKHOUSE_PASSWORD,
-            )
-            _metadata.update(meta)
-            _load_models()
-        except Exception as exc:
-            log.error("Startup training failed: %s — service will return 503 until /train is called", exc)
-
+    log.info("ML service started. embedding_backend=%s", _embed.backend)
     yield
-    log.info("IDOP ML service shutting down")
+    log.info("ML service stopped")
 
 
 app = FastAPI(
-    title="IDOP ML Prediction Service",
-    description="Real-time error prediction for the IDOP observability platform",
-    version="2.0.0",
+    title="IDOP ML Enrichment Service",
+    version="3.0.0",
+    description="Async fail-open log enrichment with Drain + MiniLM + IsolationForest",
     lifespan=lifespan,
 )
 
 
-# ── Request / Response models ─────────────────────────────────────────────────
-
-class VolumeFeatures(BaseModel):
-    event_count: int = 0
-    error_count: int = 0
-    warn_count: int = 0
-    trace_count_distinct: int = 0
+@app.post("/enrich-log")
+async def enrich_log(req: EnrichRequest) -> Dict[str, Any]:
+    return enrich_log_event(req.payload)
 
 
-class RateFeatures(BaseModel):
-    error_rate: float = 0.0
-    error_velocity: float = 0.0
-    stack_trace_ratio: float = 0.0
-    server_error_rate: float = 0.0
-
-
-class LatencyFeatures(BaseModel):
-    latency_avg_ms: float = 0.0
-    latency_p50_ms: float = 0.0
-    latency_p95_ms: float = 0.0
-    latency_p99_ms: float = 0.0
-    latency_p99_p50_ratio: float = 1.0
-
-
-class GcFeatures(BaseModel):
-    gc_event_count: int = 0
-    gc_pause_max_ms: float = 0.0
-    gc_pause_avg_ms: float = 0.0
-
-
-class DependencyFeatures(BaseModel):
-    connection_failure_count: int = 0
-    connection_wait_avg_ms: float = 0.0
-    retry_total: int = 0
-
-
-class DistributionFeatures(BaseModel):
-    severity_entropy: float = 0.0
-    exception_type_cardinality: int = 0
-    log_body_size_avg_bytes: float = 0.0
-    log_body_size_p95_bytes: float = 0.0
-
-
-class SecurityFeatures(BaseModel):
-    security_event_count: int = 0
-
-
-class FeatureMetadata(BaseModel):
-    anomaly_count: int = 0
-    representative_trace_ids: List[str] = Field(default_factory=list)
-    created_at_epoch_ms: int = 0
-
-
-class MLFeaturePayloadRequest(BaseModel):
-    """Mirrors the Flink MLFeaturePayload JSON schema."""
-
-    service_name: str = Field(default="unknown", alias="service_name")
-    tenant_id: str = Field(default="default", alias="tenant_id")
-    window_start_epoch_ms: int = Field(default=0, alias="window_start_epoch_ms")
-    window_end_epoch_ms: int = Field(default=0, alias="window_end_epoch_ms")
-    volume_features: VolumeFeatures = Field(default_factory=VolumeFeatures, alias="volume_features")
-    rate_features: RateFeatures = Field(default_factory=RateFeatures, alias="rate_features")
-    latency_features: LatencyFeatures = Field(default_factory=LatencyFeatures, alias="latency_features")
-    gc_features: GcFeatures = Field(default_factory=GcFeatures, alias="gc_features")
-    dependency_features: DependencyFeatures = Field(default_factory=DependencyFeatures, alias="dependency_features")
-    distribution_features: DistributionFeatures = Field(
-        default_factory=DistributionFeatures,
-        alias="distribution_features",
-    )
-    category_distribution: Dict[str, float] = Field(default_factory=dict, alias="category_distribution")
-    security_features: SecurityFeatures = Field(default_factory=SecurityFeatures, alias="security_features")
-    metadata: FeatureMetadata = Field(default_factory=FeatureMetadata, alias="metadata")
-    historical_context: List[Dict[str, Any]] = Field(default_factory=list, alias="historical_context")
-
-    model_config = {"populate_by_name": True, "extra": "ignore"}
-
-
-class PredictionResponse(BaseModel):
-    prediction_id: str
-    tenant_id: str
-    service_name: str
-    window_start_epoch_ms: int
-    window_end_epoch_ms: int
-    predicted_at_epoch_ms: int
-    # Incident risk
-    risk_score: float = Field(ge=0.0, le=1.0)
-    risk_level: str
-    # Root cause
-    predicted_class: str
-    class_confidence: float = Field(ge=0.0, le=1.0)
-    # Latency
-    latency_forecast_ms: float
-    slo_breach: bool
-    slo_breach_risk: float = Field(ge=0.0, le=1.0)
-    # Explainability
-    top_features: Dict[str, float]
-    # Metadata
-    model_version: str
-    inference_succeeded: bool
-    error_message: Optional[str] = None
-
-
-# ── Feature extraction ────────────────────────────────────────────────────────
-
-def _extract_semantic_texts(p: MLFeaturePayloadRequest) -> List[str]:
-    texts: List[str] = []
-
-    for row in p.historical_context[:20]:
-        body = row.get("body")
-        if isinstance(body, str) and body.strip():
-            texts.append(body[:512])
-
-    top_categories = sorted(
-        p.category_distribution.items(),
-        key=lambda item: item[1],
-        reverse=True,
-    )[:3]
-    if top_categories:
-        texts.append(" ".join([f"{name}:{value:.4f}" for name, value in top_categories]))
-
-    if p.metadata.anomaly_count > 0:
-        texts.append(f"anomaly_count:{p.metadata.anomaly_count}")
-
-    return texts[:24]
-
-
-def _semantic_embedding_features(p: MLFeaturePayloadRequest) -> List[float]:
-    target_dim = len(SEMANTIC_FEATURE_NAMES)
-    if target_dim == 0:
-        return []
-
-    texts = _extract_semantic_texts(p)
-    if not texts:
-        return [0.0] * target_dim
-
-    try:
-        if _embedding_model is not None:
-            dense = _embedding_model.encode(
-                texts,
-                convert_to_numpy=True,
-                normalize_embeddings=True,
-            )
-            pooled = np.mean(np.asarray(dense, dtype=np.float32), axis=0)
-            projected = _project_dense_vector(pooled, target_dim)
-            return projected.astype(np.float32).tolist()
-    except Exception as exc:
-        log.warning("Semantic embedding inference failed; using hash fallback: %s", exc)
-
-    return _hash_embedding(texts, target_dim).astype(np.float32).tolist()
-
-
-def _extract_feature_vector(p: MLFeaturePayloadRequest) -> np.ndarray:
-    """Flatten MLFeaturePayload into numeric+semantic feature vector."""
-    vol = p.volume_features
-    rate = p.rate_features
-    lat = p.latency_features
-    gc = p.gc_features
-    dep = p.dependency_features
-    dist = p.distribution_features
-    cat = p.category_distribution
-    sec = p.security_features
-
-    base_vec: List[float] = [
-        # Volume (4)
-        float(vol.event_count),
-        float(vol.error_count),
-        float(vol.warn_count),
-        float(vol.trace_count_distinct),
-        # Rate (4)
-        float(rate.error_rate),
-        float(rate.error_velocity),
-        float(rate.stack_trace_ratio),
-        float(rate.server_error_rate),
-        # Latency (5)
-        float(lat.latency_avg_ms),
-        float(lat.latency_p50_ms),
-        float(lat.latency_p95_ms),
-        float(lat.latency_p99_ms),
-        float(lat.latency_p99_p50_ratio),
-        # GC (3)
-        float(gc.gc_event_count),
-        float(gc.gc_pause_max_ms),
-        float(gc.gc_pause_avg_ms),
-        # Dependency (3)
-        float(dep.connection_failure_count),
-        float(dep.connection_wait_avg_ms),
-        float(dep.retry_total),
-        # Distribution (4)
-        float(dist.severity_entropy),
-        float(dist.exception_type_cardinality),
-        float(dist.log_body_size_avg_bytes),
-        float(dist.log_body_size_p95_bytes),
-        # Category distribution (17)
-        *[float(cat.get(c, 0.0)) for c in CATEGORY_NAMES],
-        # Security (1)
-        float(sec.security_event_count),
-    ]
-
-    sem_vec = _semantic_embedding_features(p)
-    vec = np.array(base_vec + sem_vec, dtype=np.float32).reshape(1, -1)
-    return _align_vector_for_model(vec)
-
-
-def _risk_level(score: float) -> str:
-    if score < 0.25:
-        return "low"
-    if score < 0.55:
-        return "medium"
-    if score < 0.80:
-        return "high"
-    return "critical"
-
-
-def _context_risk_adjustment(ctx: Dict[str, float]) -> float:
-    """Small risk adjustment from 1-2h online context (feature store)."""
-    err_avg = float(ctx.get("rolling_error_rate_avg", 0.0))
-    err_max = float(ctx.get("rolling_error_rate_max", 0.0))
-    anom_rate = float(ctx.get("rolling_anomaly_rate", 0.0))
-    lat_avg = float(ctx.get("rolling_latency_p95_avg", 0.0))
-    prior_risk = float(ctx.get("rolling_risk_avg", 0.0))
-
-    latency_component = 0.0
-    if SLO_LATENCY_MS > 0:
-        latency_component = max(0.0, (lat_avg - SLO_LATENCY_MS) / SLO_LATENCY_MS)
-
-    boost = (
-        (err_avg * 0.22)
-        + (err_max * 0.10)
-        + (anom_rate * 0.24)
-        + (latency_component * 0.18)
-        + (prior_risk * 0.08)
-    )
-    return float(min(0.20, max(0.0, boost)))
-
-
-def _top_features(fvec: np.ndarray, importances: Dict[str, float], n: int = 5) -> Dict[str, float]:
-    """Return top-N features by (global importance × |feature value|)."""
-    limit = min(fvec.shape[1], len(FEATURE_NAMES))
-    weighted = {
-        FEATURE_NAMES[i]: abs(float(fvec[0, i])) * float(importances.get(FEATURE_NAMES[i], 0.0))
-        for i in range(limit)
+@app.post("/predict")
+async def predict_compat(payload: Dict[str, Any]) -> Dict[str, Any]:
+    # Legacy compatibility endpoint: always fail-open-safe payload.
+    tenant_id = str(payload.get("tenant_id") or "default")
+    service_name = str(payload.get("service_name") or "unknown")
+    window_start = _safe_int(payload.get("window_start_epoch_ms"), int(time.time() * 1000))
+    window_end = _safe_int(payload.get("window_end_epoch_ms"), window_start)
+    return {
+        "prediction_id": str(uuid.uuid4()),
+        "tenant_id": tenant_id,
+        "service_name": service_name,
+        "window_start_epoch_ms": window_start,
+        "window_end_epoch_ms": window_end,
+        "predicted_at_epoch_ms": int(time.time() * 1000),
+        "risk_score": 0.0,
+        "risk_level": "low",
+        "predicted_class": "normal",
+        "class_confidence": 0.0,
+        "latency_forecast_ms": 0.0,
+        "slo_breach": False,
+        "slo_breach_risk": 0.0,
+        "top_features": {},
+        "model_version": "drain-iforest-v1",
+        "inference_succeeded": False,
+        "error_message": "legacy_predict_endpoint_fail_open",
     }
-    top = sorted(weighted.items(), key=lambda x: x[1], reverse=True)[:n]
-    total = sum(v for _, v in top) or 1.0
-    return {k: round(v / total, 4) for k, v in top}
-
-
-# ── Endpoints ─────────────────────────────────────────────────────────────────
-
-@app.post("/predict", response_model=PredictionResponse)
-async def predict(payload: MLFeaturePayloadRequest):
-    if not _models:
-        raise HTTPException(status_code=503, detail="Models not loaded; call POST /train first")
-
-    try:
-        fvec = _extract_feature_vector(payload)
-        ctx = _feature_store.get_context(payload.tenant_id, payload.service_name)
-
-        # 1. Incident risk
-        risk_proba = _models["risk"].predict_proba(fvec)[0]
-        risk_raw = float(risk_proba[1]) if len(risk_proba) > 1 else float(risk_proba[0])
-        risk_boost = _context_risk_adjustment(ctx)
-        risk_score = float(np.clip(risk_raw + risk_boost, 0.0, 1.0))
-
-        # 2. Root cause
-        cause_proba = _models["cause"].predict_proba(fvec)[0]
-        cause_idx = int(np.argmax(cause_proba))
-        predicted_class = str(_models["cause_encoder"].inverse_transform([cause_idx])[0])
-        class_confidence = float(cause_proba[cause_idx])
-
-        # 3. Latency forecast + SLO breach
-        latency_forecast = float(_models["latency"].predict(fvec)[0])
-        slo_breach = latency_forecast > SLO_LATENCY_MS
-        slo_breach_risk = min(1.0, latency_forecast / SLO_LATENCY_MS) if SLO_LATENCY_MS > 0 else 0.0
-
-        # 4. Top contributing features
-        top = _top_features(fvec, _models.get("feature_importances", {}))
-
-        # Update online feature store for subsequent windows.
-        _feature_store.update_window(
-            tenant_id=payload.tenant_id,
-            service_name=payload.service_name,
-            window_end_ms=payload.window_end_epoch_ms,
-            error_rate=float(payload.rate_features.error_rate),
-            latency_p95_ms=float(payload.latency_features.latency_p95_ms),
-            anomaly_count=float(payload.metadata.anomaly_count),
-            event_count=float(max(payload.volume_features.event_count, 1)),
-            risk_score=risk_score,
-        )
-
-        return PredictionResponse(
-            prediction_id=str(uuid.uuid4()),
-            tenant_id=payload.tenant_id,
-            service_name=payload.service_name,
-            window_start_epoch_ms=payload.window_start_epoch_ms,
-            window_end_epoch_ms=payload.window_end_epoch_ms,
-            predicted_at_epoch_ms=int(time.time() * 1000),
-            risk_score=round(risk_score, 4),
-            risk_level=_risk_level(risk_score),
-            predicted_class=predicted_class,
-            class_confidence=round(class_confidence, 4),
-            latency_forecast_ms=round(max(latency_forecast, 0.0), 1),
-            slo_breach=slo_breach,
-            slo_breach_risk=round(slo_breach_risk, 4),
-            top_features=top,
-            model_version=_metadata.get("model_version", MODEL_VERSION),
-            inference_succeeded=True,
-        )
-    except Exception as exc:
-        log.error("Inference error for service=%s: %s", payload.service_name, exc)
-        raise HTTPException(status_code=500, detail=f"Inference failed: {exc}")
 
 
 @app.post("/train")
-async def trigger_training():
-    try:
-        meta = train_all_models(
-            model_dir=MODEL_DIR,
-            clickhouse_url=CLICKHOUSE_URL,
-            user=CLICKHOUSE_USER,
-            password=CLICKHOUSE_PASSWORD,
-        )
-        _metadata.update(meta)
-        _load_models()
-        return {"status": "ok", "metadata": meta}
-    except Exception as exc:
-        log.error("Retraining failed: %s", exc)
-        raise HTTPException(status_code=500, detail=str(exc))
+async def train_now() -> Dict[str, Any]:
+    # Manual trigger to force model warmup fitting from buffered vectors.
+    with _iforest._lock:
+        if len(_iforest._buffer) < max(16, ISO_WARMUP_SAMPLES // 4):
+            return {
+                "status": "skipped",
+                "reason": "insufficient_buffer",
+                "buffer_size": len(_iforest._buffer),
+            }
+        if _iforest._fit_inflight:
+            return {"status": "in_progress"}
+        _iforest._fit_inflight = True
+        matrix = np.vstack(_iforest._buffer)
+    _iforest._fit_async(matrix)
+    return {"status": "started", "buffer_size": int(matrix.shape[0])}
 
 
 @app.get("/health")
-async def health():
+async def health() -> Dict[str, Any]:
+    with _iforest._lock:
+        model_ready = _iforest._model is not None
+        warmup = len(_iforest._buffer)
+    vector_store = _milvus.health()
     return {
         "status": "healthy",
-        "models_loaded": bool(_models),
-        "model_version": _metadata.get("model_version", "none"),
-        "feature_count": _metadata.get("feature_count", len(FEATURE_NAMES)),
-        "semantic_embedding_backend": _embedding_backend,
-        "feature_store": _feature_store.health(),
-        "slo_latency_ms": SLO_LATENCY_MS,
+        "embedding_backend": _embed.backend,
+        "model_ready": model_ready,
+        "warmup_samples": warmup,
+        "embedding_dim": EMBED_DIM,
+        "max_stage_ms": MAX_STAGE_MS,
+        "vector_store": vector_store,
     }
 
 
 @app.get("/model-info")
-async def model_info():
+async def model_info() -> Dict[str, Any]:
+    with _iforest._lock:
+        model_ready = _iforest._model is not None
+        last_fit = _iforest._last_fit
+    vector_store = _milvus.health()
     return {
-        "metadata": _metadata,
-        "feature_count": len(FEATURE_NAMES),
-        "semantic_features": SEMANTIC_FEATURE_NAMES,
-        "category_count": len(CATEGORY_NAMES),
-        "embedding_backend": _embedding_backend,
-        "feature_store": _feature_store.health(),
-        "slo_latency_ms": SLO_LATENCY_MS,
+        "embedding_model": EMBEDDING_MODEL_NAME,
+        "embedding_backend": _embed.backend,
+        "embedding_dim": EMBED_DIM,
+        "drain_algorithm": "streaming_drain",
+        "anomaly_model": "isolation_forest",
+        "model_ready": model_ready,
+        "last_fit_epoch_sec": last_fit,
+        "fail_open": True,
+        "vector_store": vector_store,
     }

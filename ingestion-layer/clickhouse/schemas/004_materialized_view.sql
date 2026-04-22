@@ -48,6 +48,7 @@ SELECT
 
     -- Vector Aggregator enrichments
     ml_features,
+    anomaly_score,
     is_anomalous,
     anomaly_reason,
     is_metric,

@@ -12,8 +12,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY train.py .
 COPY app.py .
+COPY drain.py .
 COPY feature_store.py .
 COPY drift_monitor.py .
+COPY milvus_store.py .
 
 ENV MODEL_DIR=/models
 RUN mkdir -p /models

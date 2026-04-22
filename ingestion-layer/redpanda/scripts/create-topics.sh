@@ -7,6 +7,7 @@
 #   telemetry-cold        — Bulk log storage path (S3 tiered)
 #   telemetry-dlq         — Dead letter queue (7-day retention)
 #   telemetry-ml-features — Flink → ML pipeline
+#   removed ml-enrichment
 #   alerts-critical       — Flink → AlertManager
 #   ml-predictions        — Flink MLInferenceFunction → ClickHouse + Frontend
 # ─────────────────────────────────────────────────────────────
@@ -58,6 +59,8 @@ rpk topic create telemetry-ml-features \
     --topic-config retention.ms=3600000 \
     --topic-config compression.type=snappy \
     || echo "  (topic telemetry-ml-features may already exist)"
+
+# removed ml-enrichment
 
 # Critical Alerts — Flink output → AlertManager/PagerDuty
 rpk topic create alerts-critical \

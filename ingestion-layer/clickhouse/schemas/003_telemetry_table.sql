@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS telemetry.logs
 
     -- Vector Aggregator enrichments
     ml_features       String                CODEC(ZSTD(1)),
+    anomaly_score     Float64               CODEC(ZSTD(1)),
     is_anomalous      UInt8,
     anomaly_reason    LowCardinality(String),
     is_metric         UInt8,

@@ -9,9 +9,11 @@ Edge Agents ──→ Envoy LB ──→ Vector Aggregator ──→ Redpanda �
                                   │                            │
                               VRL Transforms:                  └──→ Flink (Hot Path)
                               • Context Validation                   │
-                              • Feature Translation                  ├──→ telemetry-ml-features
+                              • Feature Translation                  ├──→ telemetry-ml-features ──→ ML Pipeline ──→ Milvus
                               • Tail-Based Sampling                  └──→ alerts-critical
                               • Intelligent Routing
+
+<!-- removed ml-enrichment -->
 ```
 
 ### Data Flow
@@ -20,6 +22,7 @@ Edge Agents ──→ Envoy LB ──→ Vector Aggregator ──→ Redpanda �
 |------|-------|---------|
 | **Hot** | `telemetry-hot` → Flink → ML Features / Alerts | Anomalous traces, metrics, security events |
 | **Cold** | `telemetry-cold` → ClickHouse Kafka Engine → MergeTree | Structured logs, normal traces |
+| **ML** | `telemetry-ml-features` → ML service → Milvus | Vectorization + anomaly enrichment |
 | **DLQ** | `telemetry-dlq` | Invalid/malformed events (7-day retention) |
 
 ## Folder Structure
@@ -53,7 +56,8 @@ ingestion-layer/
 │   └── src/main/java/com/idop/flink/
 │       ├── FlinkJobMain.java           # Entry point
 │       ├── jobs/
-│       │   └── HotPathJob.java         # REQ-2.5: Tumbling windows, error rates
+│       │   ├── HotPathJob.java         # REQ-2.5: Tumbling windows, error rates
+│       │   └── LogMLEnrichmentJob.java # removed ml-enrichment
 │       ├── functions/
 │       │   ├── ErrorRateAggregator.java      # 1-min windowed aggregation + alerts
 │       │   ├── AnomalyContextEnricher.java   # REQ-2.7: ClickHouse context lookup
@@ -119,6 +123,7 @@ ingestion-layer/
 | REQ-2.11 (Dead Letter Queue) | Vector Aggregator | `vector.yaml` → `telemetry-dlq` |
 | REQ-4.2 (Sorted Partitioning) | ClickHouse | `003_telemetry_table.sql` |
 | REQ-4.3 (Bloom Filters) | ClickHouse | `005_bloom_filter_and_red_metrics.sql` |
+| REQ-4.4 (Vector DB Storage) | ML Service + Milvus | `ml-service/milvus_store.py`, `ml-service/app.py`, `docker-compose.yml` |
 
 ## Quick Start
 
@@ -154,6 +159,7 @@ This runbook covers day-2 operations for the upgraded ML serving architecture.
 
 The default stack now includes:
 - Redis online feature store (`redis`)
+- Milvus vector database (`milvus`)
 - ML inference service (`ml-service`)
 - Internal ML load balancer (`ml-service-lb`)
 - Drift monitor worker (`ml-drift-monitor`)

@@ -85,10 +85,13 @@ This creates CA, server, and client certificates in the `certs/` directory.
 docker compose up -d
 ```
 
+> Port note: the legacy mock server host port is configurable via
+> `LEGACY_SERVER_HOST_PORT` and defaults to `8084` in this standalone stack.
+
 This starts:
 - **Vector Agent**  telemetry pipeline processor (port 4317)
 - **Dummy Load Balancer**  upstream sink target (port 9000)
-- **Legacy Server**  mock legacy JSON API (port 8080)
+- **Legacy Server**  mock legacy JSON API (host port 8084 → container port 8084)
 
 ### 3. (Optional) Run OTel Demo Traffic
 

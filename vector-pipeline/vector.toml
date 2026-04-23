@@ -39,8 +39,7 @@ include = [
   "/var/log/nginx/*.log",       # Nginx web server logs
   "/var/log/apache2/*.log",     # Apache web server logs
   "/var/log/syslog",            # Standard Linux syslog file
-  "/var/log/messages",          # Standard RHEL/CentOS messages
-  "/var/log/legacy-apps/*.log"  # Custom enterprise legacy apps
+  "/var/log/messages"           # Standard RHEL/CentOS messages
 ]
 read_from = "end"
 # Vector automatically puts file line contents into the `.message` field
@@ -54,15 +53,15 @@ address = "0.0.0.0:5140"
 mode = "tcp"
 
 # ---------------------------------------------------------------------------
-# Legacy Raw TCP Socket (Services that dump raw unformatted strings via TCP)
-# Codec is JSON so structured fields (level, service, message) are extracted.
-# Falls back gracefully: non-JSON lines land in .message as a string.
+# Legacy Raw TCP Socket (Services that emit newline-delimited JSON OR text)
+# Use text codec so mixed real-world payloads are accepted over the same port.
 # ---------------------------------------------------------------------------
 [sources.legacy_tcp_socket]
 type = "socket"
 address = "0.0.0.0:9001"
 mode = "tcp"
-decoding.codec = "json"
+framing.method = "newline_delimited"
+decoding.codec = "bytes"
 
 # ---------------------------------------------------------------------------
 # App Logs File Source (Plug-and-play for classmates)
@@ -135,31 +134,143 @@ inputs = [
 drop_on_abort = true
 reroute_dropped = true
 source = '''
-# 1. Broaden the body check using to_string() so the ?? operator works
-body_content = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? ""
+# Best-effort extraction for mixed real-world payloads (JSON line, Apache/Nginx text, syslog text)
+raw_line = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? to_string(.body) ?? ""
+
+# If a TCP line is JSON text, merge parsed fields into the event first.
+if raw_line != "" && match(raw_line, r'^\s*\{') {
+  parsed_json, parsed_err = parse_json(raw_line)
+  if parsed_err == null && is_object(parsed_json) {
+    merged_event, merge_err = merge(., parsed_json)
+    if merge_err == null {
+      . = merged_event
+      raw_line = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? to_string(.body) ?? raw_line
+    }
+  }
+}
+
+raw_line_lc = downcase(raw_line)
+
+# Content-driven detection for common log families
+apache_error_match = parse_regex(raw_line, r'^\[(?P<apache_ts>[A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[(?P<apache_tag>[^\]]+)\]') ?? null
+nginx_error_match = parse_regex(raw_line, r'^(?P<nginx_ts>\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\[(?P<nginx_level>[A-Za-z]+)\]') ?? null
+access_match = parse_regex(raw_line, r'^(?P<vhost>\S+)\s+(?P<client_ip>\S+)\s+\S+\s+\S+\s+\[(?P<access_ts>[^\]]+)\]\s+"(?P<request>[^"]*)"\s+(?P<status>\d{3})\s+(?P<bytes>\S+)') ?? null
+
+detected_service = ""
+
+if !is_null(apache_error_match) {
+  detected_service = "apache"
+
+  if !exists(.timestamp) || is_null(.timestamp) || (to_string(.timestamp) ?? "") == "" {
+    .timestamp = apache_error_match.apache_ts
+  }
+
+  if !exists(.level) || is_null(.level) {
+    apache_tag_lc = downcase(to_string(apache_error_match.apache_tag))
+    if contains(apache_tag_lc, "error") || contains(apache_tag_lc, "crit") {
+      .level = "ERROR"
+    } else if contains(apache_tag_lc, "warn") {
+      .level = "WARN"
+    } else if contains(apache_tag_lc, "notice") || contains(apache_tag_lc, "info") {
+      .level = "INFO"
+    }
+  }
+}
+
+if !is_null(nginx_error_match) {
+  detected_service = "nginx"
+
+  if !exists(.timestamp) || is_null(.timestamp) || (to_string(.timestamp) ?? "") == "" {
+    .timestamp = nginx_error_match.nginx_ts
+  }
+
+  if !exists(.level) || is_null(.level) {
+    .level = upcase(to_string(nginx_error_match.nginx_level))
+  }
+}
+
+if !is_null(access_match) {
+  if detected_service == "" {
+    detected_service = "apache"
+  }
+
+  if !exists(.timestamp) || is_null(.timestamp) || (to_string(.timestamp) ?? "") == "" {
+    .timestamp = access_match.access_ts
+  }
+
+  if !exists(.status_code) || is_null(.status_code) {
+    .status_code = to_int(access_match.status) ?? 0
+  }
+}
+
+# Generic severity inference for free-form lines
+if (!exists(.level) || is_null(.level)) && raw_line != "" {
+  if contains(raw_line_lc, "[error]") || contains(raw_line_lc, ":error]") || contains(raw_line_lc, " error:") {
+    .level = "ERROR"
+  } else if contains(raw_line_lc, "[warn]") || contains(raw_line_lc, "[warning]") || contains(raw_line_lc, ":warn]") || contains(raw_line_lc, ":warning]") {
+    .level = "WARN"
+  } else if contains(raw_line_lc, "[notice]") || contains(raw_line_lc, ":notice]") || contains(raw_line_lc, "[info]") {
+    .level = "INFO"
+  }
+}
+
+# Generic access-status extraction (works for malformed request tokens too)
+if (!exists(.status_code) || is_null(.status_code)) && raw_line != "" {
+  status_match = parse_regex(raw_line, r'"[^"]*"\s+(?P<status>\d{3})(?:\s+|$)') ?? null
+  if !is_null(status_match) {
+    .status_code = to_int(status_match.status) ?? 0
+  }
+}
+
+# Broaden the body check using to_string() so the ?? operator works
+body_content = to_string(.body) ?? raw_line
 if body_content == "" {
-    # If there's no body, we check if there are at least other fields (like status_code or error).
+    # If there's no body, check if there are at least other fields.
     # If the payload is entirely empty, abort. Otherwise, let it pass to t1 for sentinel injection.
     if length(.) == 0 {
        abort
     }
 }
 
-# 2. Only drop DEBUG if a level is explicitly provided.
-if exists(.level) {
-  if upcase(to_string!(.level)) == "DEBUG" {
-    abort
-  }
+# Drop DEBUG-level events only if explicitly marked.
+legacy_level = upcase(to_string(.level) ?? to_string(.severity_text) ?? "")
+if legacy_level == "DEBUG" {
+  abort
 }
 
-# 3. Apply standard categorization
+# Apply standard categorization
 .source_type  = "legacy"
 .category     = "legacy-application"
 .signal_type  = "log"
 
-# 4. Safely map service only if it exists (t1 will handle the sentinel fallback)
-if exists(.service) {
-  .service_name = to_string!(.service)
+# Safely map service for structured and unstructured legacy logs
+service_name_str = to_string(.service_name) ?? ""
+if service_name_str == "" {
+  if exists(.service) && !is_null(.service) {
+    .service_name = to_string!(.service)
+  } else if exists(.appname) && !is_null(.appname) {
+    .service_name = to_string!(.appname)
+  } else if exists(.program) && !is_null(.program) {
+    .service_name = to_string!(.program)
+  } else if detected_service != "" {
+    .service_name = detected_service
+  } else if contains(raw_line_lc, "nginx") {
+    .service_name = "nginx"
+  } else if contains(raw_line_lc, "apache") || contains(raw_line_lc, "httpd") || match(raw_line, r'^\[[A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}') {
+    .service_name = "apache"
+  }
+}
+
+# Derive severity from status when not already set.
+if (!exists(.level) || is_null(.level)) && exists(.status_code) && !is_null(.status_code) {
+  code = to_int(.status_code) ?? 0
+  if code >= 500 {
+    .level = "ERROR"
+  } else if code >= 400 {
+    .level = "WARN"
+  } else if code > 0 {
+    .level = "INFO"
+  }
 }
 '''
 
@@ -179,7 +290,9 @@ if exists(.timestamp) && !is_null(.timestamp) {
     # Extract as string first to ensure safe parsing
     raw_ts = to_string!(.timestamp)
     parsed_ts = parse_timestamp(raw_ts, "%+") ?? # Standard ISO 8601 / RFC 3339
-         parse_timestamp(raw_ts, "%d/%b/%Y:%H:%M:%S %z") ?? 
+         parse_timestamp(raw_ts, "%d/%b/%Y:%H:%M:%S %z") ??
+         parse_timestamp(raw_ts, "%a %b %d %H:%M:%S%.f %Y") ??
+         parse_timestamp(raw_ts, "%Y/%m/%d %H:%M:%S") ??
          parse_timestamp(raw_ts, "%b %d %H:%M:%S") ??
          parse_timestamp(raw_ts, "%Y-%m-%d %H:%M:%S") ?? null
     if !is_null(parsed_ts) {
@@ -342,7 +455,7 @@ if !exists(.duration_ms) || is_null(.duration_ms) {
 # ---------------------------------------------------------------------------
 # Tier 5: Pipeline Metadata
 # ---------------------------------------------------------------------------
-.pipeline_ts = to_string(to_unix_timestamp!(now(), unit: "nanoseconds"))
+.pipeline_ts = to_string(to_unix_timestamp(now(), unit: "nanoseconds"))
 .schema_version = "1.0"
 .pii_masked = false
 
@@ -967,6 +1080,54 @@ name = "legacy_missing_level_fallthrough"
     type = "vrl"
     source = '''
     assert_eq!(.source_type, "legacy")
+    '''
+
+[[tests]]
+name = "legacy_realworld_apache_error_line"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+    message = "[Sun Apr 19 06:26:25.439267 2026] [access_compat:error] [pid 327601] [client 61.221.52.10:37980] AH01797: client denied by server configuration: /var/www/html/wp-login.php"
+  [[tests.outputs]]
+  extract_from = "t0_filter_legacy"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.service_name, "apache")
+    assert_eq!(.level, "ERROR")
+    '''
+
+[[tests]]
+name = "legacy_realworld_access_status_parsing"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+    message = "www.iith.ac.in:80 172.16.128.88 - - [16/Jan/2020:18:37:06 +0530] \"\\x16\\x03\\x01\\x02\" 400 0 \"-\" \"-\""
+  [[tests.outputs]]
+  extract_from = "t0_filter_legacy"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.status_code, 400)
+    assert_eq!(.level, "WARN")
+    '''
+
+[[tests]]
+name = "legacy_realworld_nginx_error_line"
+  [[tests.inputs]]
+  insert_at = "t0_filter_legacy"
+  type = "log"
+  [tests.inputs.log_fields]
+    message = "2021/11/12 22:18:39 [error] 852#852: *31 open() \"/home/idcuser/vpnproject/static/admin/css/base.css\" failed (2: No such file or directory), client: 10.10.18.15, server: idc.iith.ac.in, request: \"GET /static/admin/css/base.css HTTP/1.1\", host: \"idc.iith.ac.in\""
+  [[tests.outputs]]
+  extract_from = "t0_filter_legacy"
+  [[tests.outputs.conditions]]
+    type = "vrl"
+    source = '''
+    assert_eq!(.service_name, "nginx")
+    assert_eq!(.level, "ERROR")
     '''
 
 [[tests]]

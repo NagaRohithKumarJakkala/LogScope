@@ -35,20 +35,106 @@ inputs = ["file_logs", "g17_test_http"]
 drop_on_abort = true
 reroute_dropped = false
 source = '''
-# Broaden the body check using to_string()
-body_content = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? ""
+# Best-effort extraction for mixed real-world payloads (JSON line, Apache/Nginx text, syslog text)
+raw_line = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? to_string(.body) ?? ""
+
+# If a TCP line is JSON text, merge parsed fields into the event first.
+if raw_line != "" && match(raw_line, r'^\s*\{') {
+  parsed_json, parsed_err = parse_json(raw_line)
+  if parsed_err == null && is_object(parsed_json) {
+    merged_event, merge_err = merge(., parsed_json)
+    if merge_err == null {
+      . = merged_event
+      raw_line = to_string(.message) ?? to_string(.msg) ?? to_string(.log) ?? to_string(.text) ?? to_string(.body) ?? raw_line
+    }
+  }
+}
+
+raw_line_lc = downcase(raw_line)
+
+# Content-driven detection for common log families
+apache_error_match = parse_regex(raw_line, r'^\[(?P<apache_ts>[A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[(?P<apache_tag>[^\]]+)\]') ?? null
+nginx_error_match = parse_regex(raw_line, r'^(?P<nginx_ts>\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\[(?P<nginx_level>[A-Za-z]+)\]') ?? null
+access_match = parse_regex(raw_line, r'^(?P<vhost>\S+)\s+(?P<client_ip>\S+)\s+\S+\s+\S+\s+\[(?P<access_ts>[^\]]+)\]\s+"(?P<request>[^"]*)"\s+(?P<status>\d{3})\s+(?P<bytes>\S+)') ?? null
+
+detected_service = ""
+
+if !is_null(apache_error_match) {
+  detected_service = "apache"
+
+  if !exists(.timestamp) || is_null(.timestamp) || (to_string(.timestamp) ?? "") == "" {
+    .timestamp = apache_error_match.apache_ts
+  }
+
+  if !exists(.level) || is_null(.level) {
+    apache_tag_lc = downcase(to_string(apache_error_match.apache_tag))
+    if contains(apache_tag_lc, "error") || contains(apache_tag_lc, "crit") {
+      .level = "ERROR"
+    } else if contains(apache_tag_lc, "warn") {
+      .level = "WARN"
+    } else if contains(apache_tag_lc, "notice") || contains(apache_tag_lc, "info") {
+      .level = "INFO"
+    }
+  }
+}
+
+if !is_null(nginx_error_match) {
+  detected_service = "nginx"
+
+  if !exists(.timestamp) || is_null(.timestamp) || (to_string(.timestamp) ?? "") == "" {
+    .timestamp = nginx_error_match.nginx_ts
+  }
+
+  if !exists(.level) || is_null(.level) {
+    .level = upcase(to_string(nginx_error_match.nginx_level))
+  }
+}
+
+if !is_null(access_match) {
+  if detected_service == "" {
+    detected_service = "apache"
+  }
+
+  if !exists(.timestamp) || is_null(.timestamp) || (to_string(.timestamp) ?? "") == "" {
+    .timestamp = access_match.access_ts
+  }
+
+  if !exists(.status_code) || is_null(.status_code) {
+    .status_code = to_int(access_match.status) ?? 0
+  }
+}
+
+# Generic severity inference for free-form lines
+if (!exists(.level) || is_null(.level)) && raw_line != "" {
+  if contains(raw_line_lc, "[error]") || contains(raw_line_lc, ":error]") || contains(raw_line_lc, " error:") {
+    .level = "ERROR"
+  } else if contains(raw_line_lc, "[warn]") || contains(raw_line_lc, "[warning]") || contains(raw_line_lc, ":warn]") || contains(raw_line_lc, ":warning]") {
+    .level = "WARN"
+  } else if contains(raw_line_lc, "[notice]") || contains(raw_line_lc, ":notice]") || contains(raw_line_lc, "[info]") {
+    .level = "INFO"
+  }
+}
+
+# Generic access-status extraction (works for malformed request tokens too)
+if (!exists(.status_code) || is_null(.status_code)) && raw_line != "" {
+  status_match = parse_regex(raw_line, r'"[^"]*"\s+(?P<status>\d{3})(?:\s+|$)') ?? null
+  if !is_null(status_match) {
+    .status_code = to_int(status_match.status) ?? 0
+  }
+}
+
+# Broaden the body check using to_string() so the ?? operator works
+body_content = to_string(.body) ?? raw_line
 if body_content == "" {
-    # If there's no body, check if there are other fields
     if length(.) == 0 {
        abort
     }
 }
 
-# Only drop DEBUG if a level is explicitly provided
-if exists(.level) {
-  if upcase(to_string!(.level)) == "DEBUG" {
-    abort
-  }
+# Drop DEBUG-level events only if explicitly marked.
+legacy_level = upcase(to_string(.level) ?? to_string(.severity_text) ?? "")
+if legacy_level == "DEBUG" {
+  abort
 }
 
 # Apply standard categorization
@@ -56,13 +142,33 @@ if exists(.level) {
 .category     = "legacy-application"
 .signal_type  = "log"
 
-# Safely map service identity from common legacy/syslog fields
-if exists(.service) && !is_null(.service) {
+# Safely map service for structured and unstructured legacy logs
+if !exists(.service_name) || is_null(.service_name) || (to_string(.service_name) ?? "") == "" {
+  if exists(.service) && !is_null(.service) {
     .service_name = to_string!(.service)
-} else if exists(.appname) && !is_null(.appname) {
+  } else if exists(.appname) && !is_null(.appname) {
     .service_name = to_string!(.appname)
-} else if exists(.program) && !is_null(.program) {
+  } else if exists(.program) && !is_null(.program) {
     .service_name = to_string!(.program)
+  } else if detected_service != "" {
+    .service_name = detected_service
+  } else if contains(raw_line_lc, "nginx") {
+    .service_name = "nginx"
+  } else if contains(raw_line_lc, "apache") || contains(raw_line_lc, "httpd") || match(raw_line, r'^\[[A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}') {
+    .service_name = "apache"
+  }
+}
+
+# Derive severity from status when not already set.
+if (!exists(.level) || is_null(.level)) && exists(.status_code) && !is_null(.status_code) {
+  code = to_int(.status_code) ?? 0
+  if code >= 500 {
+    .level = "ERROR"
+  } else if code >= 400 {
+    .level = "WARN"
+  } else if code > 0 {
+    .level = "INFO"
+  }
 }
 
 '''
@@ -80,6 +186,8 @@ if exists(.timestamp) && !is_null(.timestamp) {
     raw_ts = to_string!(.timestamp)
     parsed_ts = parse_timestamp(raw_ts, "%+") ?? 
          parse_timestamp(raw_ts, "%d/%b/%Y:%H:%M:%S %z") ?? 
+         parse_timestamp(raw_ts, "%a %b %d %H:%M:%S%.f %Y") ??
+         parse_timestamp(raw_ts, "%Y/%m/%d %H:%M:%S") ??
          parse_timestamp(raw_ts, "%b %d %H:%M:%S") ??
          parse_timestamp(raw_ts, "%Y-%m-%d %H:%M:%S") ?? null
     if !is_null(parsed_ts) {

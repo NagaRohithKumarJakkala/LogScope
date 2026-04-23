@@ -16,6 +16,7 @@ Usage:
 """
 
 import argparse
+import os
 import random
 import sys
 import time
@@ -38,6 +39,7 @@ EDGE_HTTP_JSON = "http://localhost:4317"
 AGGREGATOR_HTTP = "http://localhost:15005"
 CLICKHOUSE_URL = "http://localhost:15011"
 PORTAL_URL = "http://localhost:7000"
+REDPANDA_CONSOLE_URL = f"http://localhost:{os.getenv('REDPANDA_CONSOLE_HOST_PORT', '8080')}"
 
 # ── Data Templates ──
 SERVICES = [
@@ -319,7 +321,7 @@ def main() -> None:
     print("  View your data:")
     print(f"    Portal:       {PORTAL_URL}")
     print(f"    Grafana:      http://localhost:3000")
-    print(f"    Redpanda UI:  http://localhost:8080")
+    print(f"    Redpanda UI:  {REDPANDA_CONSOLE_URL}")
     print(f"    ClickHouse:   {CLICKHOUSE_URL}")
     print("═══════════════════════════════════════════════════════════")
 

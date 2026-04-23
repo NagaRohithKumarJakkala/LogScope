@@ -43,8 +43,9 @@ up: build ## Start the complete IDOP platform (edge + ingestion + portal)
 	@echo "   Envoy Admin:    http://localhost:9901/ready"
 	@echo ""
 	@echo " ── Data Stores ──"
-	@echo "   Redpanda UI:    http://localhost:8080"
+	@echo "   Redpanda UI:    http://localhost:$${REDPANDA_CONSOLE_HOST_PORT:-8080}"
 	@echo "   ClickHouse:     http://localhost:8123"
+	@echo "   Milvus:         localhost:$${MILVUS_PORT:-19530}"
 	@echo ""
 	@echo " ── Stream Processing ──"
 	@echo "   Flink UI:       http://localhost:8081"
@@ -99,6 +100,7 @@ health: ## Run health checks on all services
 	@echo "── Data Stores ──"
 	@curl -sf http://localhost:9644/v1/cluster/health_overview > /dev/null 2>&1 && echo "  ✓ Redpanda (9644)" || echo "  ✗ Redpanda (9644)"
 	@curl -sf http://localhost:8123/ping > /dev/null 2>&1 && echo "  ✓ ClickHouse (8123)" || echo "  ✗ ClickHouse (8123)"
+	@curl -sf http://localhost:$${MILVUS_HTTP_PORT:-9091}/healthz > /dev/null 2>&1 && echo "  ✓ Milvus ($${MILVUS_HTTP_PORT:-9091})" || echo "  ✗ Milvus ($${MILVUS_HTTP_PORT:-9091})"
 	@echo ""
 	@echo "── Stream Processing ──"
 	@curl -sf http://localhost:8081/overview > /dev/null 2>&1 && echo "  ✓ Flink JobManager (8081)" || echo "  ✗ Flink JobManager (8081)"
@@ -127,7 +129,7 @@ generate: ## Generate test data: Edge Agent → Ingestion → ClickHouse → Por
 	$(PYTHON) scripts/generate-e2e-data.py
 
 generate-demo: ## Generate larger dataset with multiple tenants
-	$(PYTHON) scripts/generate-e2e-data.py --multi-tenant --count 30000
+	$(PYTHON) scripts/generate-e2e-data.py --multi-tenant --count 50000
 
 test: ## Run ingestion layer integration tests
 	cd ingestion-layer/tests && $(PYTHON) -m pytest -v --tb=short

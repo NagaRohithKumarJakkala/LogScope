@@ -62,3 +62,4 @@ nul
 rust-cli/g17/target/
 rust-cli/g17/buffers/
 access.log
+!vector-pipeline/configs.d/legacy.toml

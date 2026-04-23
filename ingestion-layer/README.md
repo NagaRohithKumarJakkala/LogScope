@@ -9,9 +9,11 @@ Edge Agents ──→ Envoy LB ──→ Vector Aggregator ──→ Redpanda �
                                   │                            │
                               VRL Transforms:                  └──→ Flink (Hot Path)
                               • Context Validation                   │
-                              • Feature Translation                  ├──→ telemetry-ml-features
+                              • Feature Translation                  ├──→ telemetry-ml-features ──→ ML Pipeline ──→ Milvus
                               • Tail-Based Sampling                  └──→ alerts-critical
                               • Intelligent Routing
+
+<!-- removed ml-enrichment -->
 ```
 
 ### Data Flow
@@ -20,6 +22,7 @@ Edge Agents ──→ Envoy LB ──→ Vector Aggregator ──→ Redpanda �
 |------|-------|---------|
 | **Hot** | `telemetry-hot` → Flink → ML Features / Alerts | Anomalous traces, metrics, security events |
 | **Cold** | `telemetry-cold` → ClickHouse Kafka Engine → MergeTree | Structured logs, normal traces |
+| **ML** | `telemetry-ml-features` → ML service → Milvus | Vectorization + anomaly enrichment |
 | **DLQ** | `telemetry-dlq` | Invalid/malformed events (7-day retention) |
 
 ## Folder Structure
@@ -53,7 +56,8 @@ ingestion-layer/
 │   └── src/main/java/com/idop/flink/
 │       ├── FlinkJobMain.java           # Entry point
 │       ├── jobs/
-│       │   └── HotPathJob.java         # REQ-2.5: Tumbling windows, error rates
+│       │   ├── HotPathJob.java         # REQ-2.5: Tumbling windows, error rates
+│       │   └── LogMLEnrichmentJob.java # removed ml-enrichment
 │       ├── functions/
 │       │   ├── ErrorRateAggregator.java      # 1-min windowed aggregation + alerts
 │       │   ├── AnomalyContextEnricher.java   # REQ-2.7: ClickHouse context lookup
@@ -119,6 +123,7 @@ ingestion-layer/
 | REQ-2.11 (Dead Letter Queue) | Vector Aggregator | `vector.yaml` → `telemetry-dlq` |
 | REQ-4.2 (Sorted Partitioning) | ClickHouse | `003_telemetry_table.sql` |
 | REQ-4.3 (Bloom Filters) | ClickHouse | `005_bloom_filter_and_red_metrics.sql` |
+| REQ-4.4 (Vector DB Storage) | ML Service + Milvus | `ml-service/milvus_store.py`, `ml-service/app.py`, `docker-compose.yml` |
 
 ## Quick Start
 
@@ -145,6 +150,127 @@ make generate-data
 # 7. Run integration tests
 make test
 ```
+
+## ML Ops Runbook (Redis + Shadow Eval + Drift)
+
+This runbook covers day-2 operations for the upgraded ML serving architecture.
+
+### 1) Service Bring-Up
+
+The default stack now includes:
+- Redis online feature store (`redis`)
+- Milvus vector database (`milvus`)
+- ML inference service (`ml-service`)
+- Internal ML load balancer (`ml-service-lb`)
+- Drift monitor worker (`ml-drift-monitor`)
+
+Start and wait for health:
+
+```bash
+make up
+make health
+```
+
+### 2) Health Verification Commands
+
+```bash
+# ML service readiness + model state
+curl -s http://localhost:8000/health
+
+# Redis availability
+docker compose exec redis redis-cli ping
+
+# Drift report row count
+curl -s "http://localhost:8123/?user=default&password=changeme&default_format=JSON" \
+    -d "SELECT count() AS drift_rows FROM telemetry.ml_drift_reports"
+```
+
+### 3) Operating the Online Feature Store
+
+Primary knobs (set in `.env`):
+- `FEATURE_STORE_TTL_SEC` (default `7200`) — rolling context horizon in seconds
+- `FEATURE_STORE_HISTORY_SIZE` (default `48`) — max retained windows per key
+
+Guidance:
+- Increase `FEATURE_STORE_TTL_SEC` if long-tail incidents need longer memory.
+- Decrease `FEATURE_STORE_HISTORY_SIZE` if Redis memory pressure grows.
+
+### 4) Shadow Evaluation Metrics
+
+The shadow evaluator joins model predictions to later observed outcomes and stores confusion-matrix events.
+
+Useful queries:
+
+```sql
+-- Recent precision/recall by service
+SELECT
+    eval_minute,
+    tenant_id,
+    service_name,
+    precision,
+    recall,
+    accuracy,
+    total_events
+FROM telemetry.ml_shadow_metrics_15m
+WHERE eval_minute > now() - INTERVAL 2 HOUR
+ORDER BY eval_minute DESC, service_name
+LIMIT 200;
+```
+
+```sql
+-- Aggregate quality over last 24h
+SELECT
+    tenant_id,
+    service_name,
+    sum(tp) AS tp,
+    sum(fp) AS fp,
+    sum(fn) AS fn,
+    if(sum(tp)+sum(fp)>0, sum(tp)/(sum(tp)+sum(fp)), 0) AS precision,
+    if(sum(tp)+sum(fn)>0, sum(tp)/(sum(tp)+sum(fn)), 0) AS recall
+FROM telemetry.ml_shadow_eval_events
+WHERE eval_minute > now() - INTERVAL 24 HOUR
+GROUP BY tenant_id, service_name
+ORDER BY recall ASC, precision ASC;
+```
+
+### 5) Drift Monitoring
+
+Drift monitor execution is periodic and controlled by:
+- `DRIFT_CHECK_INTERVAL_SEC` (default `300`)
+- `DRIFT_BASELINE_HOURS` (default `24`)
+- `DRIFT_CURRENT_MINUTES` (default `30`)
+- `DRIFT_MIN_ROWS` (default `200`)
+
+Inspect latest drift status:
+
+```sql
+SELECT
+    observed_at,
+    drift_detected,
+    drift_score,
+    drifted_columns,
+    total_columns
+FROM telemetry.ml_drift_reports
+ORDER BY observed_at DESC
+LIMIT 20;
+```
+
+### 6) Model Retraining & Inspection
+
+```bash
+# Trigger retraining from ClickHouse (fallback: synthetic)
+curl -X POST http://localhost:8000/train
+
+# Inspect active model metadata
+curl -s http://localhost:8000/model-info
+```
+
+### 7) Fast Troubleshooting
+
+- If `/health` reports `models_loaded=false`: trigger `POST /train` and check `ml-service` logs.
+- If feature store backend is `memory` (in `/health`): Redis is unavailable; check `redis` container and network.
+- If `ml_drift_reports` stays empty: increase traffic, lower `DRIFT_MIN_ROWS`, and verify `ml-drift-monitor` logs.
+- If shadow metrics are sparse: verify `ml-predictions` ingestion and 15-minute alignment window.
 
 ## Key Ports
 

@@ -29,15 +29,15 @@ import java.time.Duration;
 /**
  * Hot Path Streaming Job — Dual Window Architecture.
  *
- * The single telemetry-hot source fans out into two parallel window streams:
+ * The single telemetry-hot source fans out into two parallel streams:
  *
- *   1. ALERT PATH  (1-minute tumbling windows)
+ *   1. ALERT PATH      (1-minute tumbling windows)
  *      → ErrorRateAggregator → alerts-critical topic
  *      Purpose: Low-latency threshold alerting (PagerDuty / AlertManager)
  *
- *   2. ML PATH     (5-minute tumbling windows)
+ *   2. ML FEATURE PATH (5-minute tumbling windows)
  *      → MLFeatureAggregator → AnomalyContextEnricher → telemetry-ml-features topic
- *      Purpose: 40-dimensional feature vectors for XGBoost/LSTM inference
+ *      Purpose: 41-dimensional feature vectors for ML inference
  *
  * REQ-2.5:  Event-time tumbling windows for error rate alerting
  * REQ-2.7:  ClickHouse context enrichment for anomalous windows
@@ -95,7 +95,7 @@ public class HotPathJob {
 
         // ════════════════════════════════════════════════════
         // PATH 2: ML Feature Stream (5-minute tumbling windows)
-        // Produces 40-dimensional feature vectors for inference
+        // Produces feature vectors for inference
         // Key by (tenant_id, service_name) for tenant isolation
         // ════════════════════════════════════════════════════
         DataStream<MLFeaturePayload> mlFeatures = hotStream
@@ -140,7 +140,9 @@ public class HotPathJob {
 
         alerts.sinkTo(alertsSink).name("alerts-sink");
 
-        LOG.info("IDOP Hot Path Job configured: 1-min alerts + 5-min ML features. Starting...");
+        LOG.info(
+                "IDOP Hot Path Job configured: 1-min alerts + 5-min ML features. Starting..."
+        );
         env.execute("IDOP Hot Path Pipeline");
     }
 }

@@ -26,7 +26,7 @@ build: ## Build all Docker images
 
 up: build ## Start the full ingestion pipeline (builds first)
 	docker compose up -d
-	docker compose wait redpanda vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy
+	docker compose wait redpanda redis milvus vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy ml-service
 
 down: ## Stop the full ingestion pipeline
 	docker compose down
@@ -34,7 +34,7 @@ down: ## Stop the full ingestion pipeline
 restart: ## Restart all services
 	docker compose down
 	docker compose up -d
-	docker compose wait redpanda vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy
+	docker compose wait redpanda redis milvus vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy ml-service
 
 logs: ## Tail logs from all services
 	docker compose logs -f

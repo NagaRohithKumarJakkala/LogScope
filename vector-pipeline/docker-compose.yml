@@ -74,7 +74,7 @@ services:
     build: ./legacy-server
     container_name: legacy-server
     ports:
-      - "8080:8080"
+      - "${LEGACY_SERVER_HOST_PORT:-8084}:8084"
     restart: unless-stopped
 
   # -------------------------------------------

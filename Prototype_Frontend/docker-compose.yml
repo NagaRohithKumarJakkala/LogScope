@@ -14,23 +14,19 @@ services:
       AUTH_USERNAME: ${AUTH_USERNAME:-admin}
       AUTH_PASSWORD: ${AUTH_PASSWORD:-admin}
       AUTH_SECRET: ${AUTH_SECRET:-change-me-in-env}
-      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://clickhouse:8123}
+      # Use host-published ports by default so this compose works with
+      # both root stack and ingestion-layer stack startup modes.
+      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-changeme}
-      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:9090}
-      ALERTMANAGER_URL: ${ALERTMANAGER_URL:-http://alertmanager:9093}
-      VECTOR_HEALTH_URL: ${VECTOR_HEALTH_URL:-http://vector-aggregator:8686}
-      FLINK_URL: ${FLINK_URL:-http://flink-jobmanager:8081}
-      ENVOY_ADMIN_URL: ${ENVOY_ADMIN_URL:-http://envoy:9901}
-      REDPANDA_ADMIN_URL: ${REDPANDA_ADMIN_URL:-http://redpanda:9644}
-      GRAFANA_URL: ${GRAFANA_URL:-http://grafana:3000}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://host.docker.internal:9090}
+      ALERTMANAGER_URL: ${ALERTMANAGER_URL:-http://host.docker.internal:9093}
+      VECTOR_HEALTH_URL: ${VECTOR_HEALTH_URL:-http://host.docker.internal:8686}
+      FLINK_URL: ${FLINK_URL:-http://host.docker.internal:8081}
+      ENVOY_ADMIN_URL: ${ENVOY_ADMIN_URL:-http://host.docker.internal:9901}
+      REDPANDA_ADMIN_URL: ${REDPANDA_ADMIN_URL:-http://host.docker.internal:9644}
+      GRAFANA_URL: ${GRAFANA_URL:-http://host.docker.internal:3000}
     networks:
       - default
-      - ingestion-net
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-networks:
-  ingestion-net:
-    external: true
-    name: ${INGESTION_NETWORK_NAME:-ingestion-layer_ingestion-net}

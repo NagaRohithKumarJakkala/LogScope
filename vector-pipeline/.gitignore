@@ -38,6 +38,9 @@ venv/
 
 # Prerequisites
 *.d
+# Un-ignore configs.d/ directory (*.d above matches the directory name)
+!configs.d/
+!configs.d/**
 
 # Compiled Object files
 *.slo

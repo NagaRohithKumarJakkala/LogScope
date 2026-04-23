@@ -1,43 +1,50 @@
-# IDOP — Intelligence-Driven Observability Platform (Collection Layer)
+# IDOP - Intelligence-Driven Observability Platform (Collection Layer)
 
-**Team G17** — Software Engineering Final Project
+**Team G17** - Software Engineering Final Project
 
-> End-to-end telemetry collection system: from edge agents ingesting OTel and legacy sources, through a stateless aggregation tier, into durable Kafka-backed storage with real-time stream processing — all observable through a full-stack Next.js frontend.
+> End-to-end telemetry collection system: from edge agents ingesting OTel and legacy sources, through a stateless aggregation tier, into durable Kafka-backed storage with real-time stream processing and ML-powered anomaly detection - all observable through a full-stack Next.js frontend.
 
 ---
 
 ## Architecture
 
 ```
-                          ┌──────────────────────────────────────────────────────┐
-                          │              INGESTION LAYER                         │
-                          │                                                      │
- ┌───────────────────┐    │  ┌─────────┐    ┌─────────────────┐    ┌──────────┐ │
- │  EDGE AGENT       │    │  │ Envoy   │    │ Vector          │    │ Redpanda │ │
- │                   │    │  │ L4/L7   │───→│ Aggregator      │───→│ (Kafka)  │ │
- │ • OTLP gRPC/HTTP  │───→│  │ LB      │    │                 │    │          │ │
- │ • Legacy HTTP Poll│    │  │ :10000  │    │ • Validation    │    │ • hot    │ │
- │ • Legacy Syslog   │    │  └─────────┘    │ • ML Features   │    │ • cold   │ │
- │ • Legacy TCP      │    │                 │ • Tail Sampling │    │ • dlq    │ │
- │                   │    │                 │ • Routing       │    │ • ml-feat│ │
- │ T0: Filter        │    │                 └─────────────────┘    │ • alerts │ │
- │ T1: Normalize     │    │                                        └────┬─────┘ │
- │ T2: PII Mask      │    │                          ┌──────────────────┤       │
- │ Buffer → TCP:9000 │    │                     ┌────▼──────┐    ┌─────▼─────┐ │
- └───────────────────┘    │                     │ ClickHouse │    │   Flink   │ │
-                          │                     │ Cold Path  │    │  Hot Path │ │
-                          │                     │ MergeTree  │    │ Windowed  │ │
-                          │                     └────────────┘    └───────────┘ │
-                          └──────────────────────────────────────────────────────┘
-                                       │
-                          ┌────────────┴────────────────────────────────────────┐
-                          │              FRONTEND LAYER                         │
-                          │  ┌──────────────────────┐  ┌────────────────────┐  │
-                          │  │  Prototype_Frontend   │  │  Portal (nginx)    │  │
-                          │  │  Next.js 16 :4000     │  │  Static SPA :7000  │  │
-                          │  │  Multi-tenant UI      │  │  Grafana embeds    │  │
-                          │  └──────────────────────┘  └────────────────────┘  │
-                          └─────────────────────────────────────────────────────┘
+ ┌───────────────────┐     ┌──────────────────────────────────────────────────────────────┐
+ │  EDGE AGENT       │     │                    INGESTION LAYER                           │
+ │                   │     │                                                              │
+ │ • OTLP gRPC/HTTP  │     │  ┌─────────┐    ┌─────────────────┐    ┌───────────────────┐ │
+ │ • Legacy HTTP Poll│────▶│  │ Envoy   │───▶│ Vector          │───▶│ Redpanda (Kafka)  │ │
+ │ • Legacy Syslog   │     │  │ LB      │    │ Aggregator      │    │                   │ │
+ │ • Legacy TCP      │     │  └─────────┘    │                 │    │ • telemetry-hot   │ │
+ │                   │     │                 │ • Validation    │    │ • telemetry-cold  │ │
+ │ T0: Filter        │     │                 │ • ML Features   │    │ • telemetry-dlq   │ │
+ │ T1: Normalize     │     │                 │ • Tail Sampling │    │ • ml-features     │ │
+ │ T2: PII Mask      │     │                 │ • Routing       │    │ • ml-predictions  │ │
+ │ Buffer → TCP:9000 │     │                 └─────────────────┘    │ • alerts-critical │ │
+ └───────────────────┘     │                                        └────────┬──────────┘ │
+                           │                    ┌───────────────────────┬────┘            │
+                           │               ┌────▼───────┐         ┌─────▼─────┐           │
+                           │               │ ClickHouse │         │   Flink   │           │
+                           │               │ Cold Path  │         │           │           │
+                           │               │ MergeTree  │         │ Hot Path  │◀────┐     │
+                           │               │ + ML Pred  │◀─MV───  │ ML Enrich │     │     │
+                           │               └────────────┘         └─────┬─────┘     │     │
+                           │                                            │           │     │
+                           │  ┌─────────────────────────────────────────▼───────────┘     │
+                           │  │          ML SERVICE (FastAPI)                       │     │
+                           │  │  ┌─────────────────────────────────────────────┐    │     │
+                           │  │  │ /enrich-log    │ /predict                   │    │     │
+                           │  │  │ • Drain        │ • LightGBM Risk (binary)   │    │     │
+                           │  │  │ • MiniLM Embed │ • LightGBM Cause (8-class) │    │     │
+                           │  │  │ • IsoForest    │ • LightGBM Latency (reg)   │    │     │
+                           │  │  └────────┬───────┴────────────────────────────┘    │     │
+                           │  │           │                                         │     │
+                           │  │     ┌─────▼─────┐     ┌───────┐                     │     │
+                           │  │     │  Milvus   │     │ Redis │ (feature store)     │     │
+                           │  │     │  Vectors  │     └───────┘                     │     │
+                           │  │     └───────────┘                                   │     │
+                           │  └─────────────────────────────────────────────────────┘     │
+                           └──────────────────────────────────────────────────────────────┘
 ```
 
 ## Team
@@ -53,58 +60,71 @@
 ## Repository Structure
 
 ```
-├── docker-compose.yml      # ROOT — Unified compose: edge + ingestion + portal (all services)
-├── Makefile                # ROOT — Single entry point for the full platform
-├── INTEGRATION_GUIDE.md    # How classmates integrate the sidecar edge agent
-├── SRS.tex                 # Software Requirements Specification
+├── docker-compose.yml          # ROOT - Unified compose: edge + ingestion + ML + portal
+├── Makefile                    # ROOT - Single entry point for the full platform
+├── INTEGRATION_GUIDE.md        # How classmates integrate the sidecar edge agent
+├── SRS.tex                     # Software Requirements Specification
 │
 ├── scripts/
-│   └── generate-e2e-data.py # Multi-tenant OTLP data generator for full-pipeline testing
+│   ├── generate-e2e-data.py    # Multi-tenant OTLP data generator for full-pipeline testing
+│   └── test_e2e_full.py        # Comprehensive 27-test E2E pipeline validator
 │
-├── vector-pipeline/        # Edge Agent (Data Acquiring Layer)
-│   ├── vector.toml          # Main Vector edge agent config
-│   ├── configs.d/           # Dynamic hot-reload configs (legacy HTTP)
-│   ├── docker-compose.yml   # Edge agent standalone stack
-│   ├── docker-compose.sidecar.yml  # Drop-in sidecar for external apps
-│   ├── dummy-lb/            # mTLS upstream sink simulator
-│   ├── legacy-server/       # Mock legacy JSON API
+├── vector-pipeline/            # Edge Agent (Data Acquiring Layer)
+│   ├── vector.toml             # Main Vector edge agent config
+│   ├── configs.d/              # Dynamic hot-reload configs (legacy HTTP)
+│   │   └── legacy.toml         # Legacy HTTP polling source config
+│   ├── legacy-server/          # Mock legacy JSON API
 │   └── ...
 │
-├── ingestion-layer/        # Ingestion & Stream Processing
-│   ├── envoy/               # L4/L7 load balancer
-│   ├── vector-aggregator/   # Stateless aggregation tier + VRL transforms
-│   ├── redpanda/            # Kafka broker + topic init scripts
-│   ├── clickhouse/          # Cold path storage (schemas, MV, bloom filters)
-│   ├── flink/               # Hot path stream processing (Java 17)
-│   ├── monitoring/          # Prometheus, Grafana, Alertmanager
-│   ├── tests/               # Integration tests (pytest)
-│   └── Makefile             # Ingestion-layer-only build/test targets
+├── ingestion-layer/            # Ingestion, Stream Processing & ML
+│   ├── envoy/                  # L4/L7 load balancer (Envoy)
+│   ├── vector-aggregator/      # Stateless aggregation tier + VRL transforms
+│   │   └── vrl/                # VRL scripts: validation, feature extraction, sampling
+│   ├── redpanda/               # Kafka broker + topic init scripts (6 topics)
+│   ├── clickhouse/             # Cold path storage (schemas, MV, bloom filters, ML predictions)
+│   │   └── schemas/            # 9 SQL migration scripts (001–009)
+│   ├── flink/                  # Hot path stream processing (Java 17)
+│   │   └── src/.../jobs/       # HotPathJob + LogMLEnrichmentJob
+│   ├── ml-service/             # ML inference + training (FastAPI / Python)
+│   │   ├── app.py              # FastAPI: /enrich-log, /predict, /health, /model-info
+│   │   ├── train.py            # LightGBM training pipeline (3 models)
+│   │   ├── drain.py            # Streaming Drain log template miner
+│   │   ├── milvus_store.py     # Milvus vector sink for embeddings
+│   │   ├── feature_store.py    # Redis-backed rolling feature store
+│   │   └── drift_monitor.py    # Evidently AI drift detection
+│   ├── monitoring/             # Prometheus, Grafana, Alertmanager
+│   ├── tests/                  # Integration tests (pytest)
+│   └── Makefile                # Ingestion-layer-only build/test targets
 │
-├── Prototype_Frontend/     # Next.js 16 Observability Frontend (port 4000)
-│   ├── app/                 # App Router pages (logs, dashboard, alerts, metrics, traces)
-│   ├── components/          # shadcn/ui components (LogTable, Histogram, FilterBar, …)
-│   ├── lib/api/             # Server-side query helpers (ClickHouse, Prometheus, Alertmanager)
-│   └── package.json         # Next 16, React 19, Recharts, Radix UI
+├── Prototype_Frontend/         # Next.js 16 Observability Frontend (port 4000)
+│   ├── app/                    # App Router pages (logs, dashboard, alerts, metrics, traces)
+│   ├── components/             # shadcn/ui components
+│   ├── lib/api/                # Server-side query helpers
+│   └── package.json            # Next 16, React 19, Recharts, Radix UI
 │
-└── portal/                 # Lightweight nginx portal (port 7000)
-    ├── index.html           # Static SPA with Grafana dashboard embeds
-    ├── nginx.conf           # Reverse proxy to ClickHouse & Alertmanager
-    └── docker-compose.yml   # Standalone portal compose
+└── portal/                     # Lightweight nginx portal (port 7000)
+    ├── index.html              # Static SPA with Grafana dashboard embeds
+    └── nginx.conf              # Reverse proxy to ClickHouse & Alertmanager
 ```
 
 ## Data Flow
 
 1. **Edge Agent** receives telemetry via OTLP gRPC/HTTP (:4317/:4318), legacy syslog (:5140), legacy TCP (:9001), and HTTP polling
-2. **T0 Filter** — drops DEBUG/empty events, tags source type and category
-3. **T1 Normalize** — maps all formats to Universal Telemetry Schema (5-tier, 20+ fields)
-4. **T2 PII Mask** — regex-based redaction (Aadhaar, PAN, email, cards, JWT, passwords, etc.)
+2. **T0 Filter** - drops DEBUG/empty events, tags source type and category
+3. **T1 Normalize** - maps all formats to Universal Telemetry Schema (5-tier, 20+ fields)
+4. **T2 PII Mask** - regex-based redaction (Aadhaar, PAN, email, cards, JWT, passwords, etc.)
 5. **TCP:9000** → Edge agent pushes normalized JSON to the ingestion layer (aggregator aliased as `dummy-lb`)
-6. **Envoy LB** — routes gRPC/HTTP2 traffic to Vector Aggregator
-7. **Vector Aggregator** — context validation, ML feature extraction, tail-based sampling, intelligent routing
-8. **Redpanda** — durable Kafka topics: `telemetry-hot`, `telemetry-cold`, `telemetry-dlq`, `telemetry-ml-features`, `alerts-critical`
-9. **ClickHouse** (cold path) — Kafka Engine → Materialized View → MergeTree with bloom filters + RED metrics MV
-10. **Flink** (hot path) — windowed aggregation → `telemetry-ml-features` + `alerts-critical`
-11. **Prototype_Frontend** — Next.js frontend queries ClickHouse (logs/traces), Prometheus (metrics), Alertmanager (alerts), and Flink (job status) with per-tenant filtering and 30 s auto-refresh
+6. **Envoy LB** - routes gRPC/HTTP2 traffic to Vector Aggregator
+7. **Vector Aggregator** - context validation → ML feature extraction (VRL) → tail-based sampling → intelligent routing
+8. **Redpanda** - durable Kafka topics: `telemetry-hot`, `telemetry-cold`, `telemetry-dlq`, `telemetry-ml-features`, `ml-predictions`, `alerts-critical`
+9. **ClickHouse** (cold path) - Kafka Engine → Materialized View → MergeTree with bloom filters + RED metrics MV
+10. **Flink Hot Path** - windowed aggregation of `telemetry-hot` → `alerts-critical`
+11. **Flink ML Enrichment** - reads `telemetry-ml-features` → calls ML Service `/predict` → writes to `ml-predictions`
+12. **ML Service `/predict`** - LightGBM inference: incident risk (binary), root cause (8-class), latency forecast (regression)
+13. **ML Service `/enrich-log`** - per-log enrichment: Drain template extraction → MiniLM-L6-v2 semantic embedding → IsolationForest anomaly scoring → Milvus vector storage
+14. **Milvus** - stores 388-dim fused vectors (384 semantic + 4 context features) for ANN similarity search
+15. **ClickHouse ML Predictions** - `ml-predictions` topic → Kafka Engine → MV → `telemetry.ml_predictions` MergeTree (30-day TTL)
+16. **Prototype_Frontend** - Next.js frontend queries ClickHouse (logs/traces/predictions), Prometheus (metrics), Alertmanager (alerts), and Flink (job status) with per-tenant filtering and 30 s auto-refresh
 
 ## Quick Start
 
@@ -122,7 +142,7 @@
 make up              # Build all images and start every service
 make health          # Verify all services are healthy
 make generate        # Send 500 synthetic OTLP events through the pipeline
-make generate-demo   # Send 2 000 multi-tenant events (5 tenants)
+make generate-demo   # Send 500 000 multi-tenant events (5 tenants)
 ```
 
 ### Run with OTel demo traffic generator
@@ -131,10 +151,24 @@ make generate-demo   # Send 2 000 multi-tenant events (5 tenants)
 make up-demo         # Starts all services + the OTel telemetrygen sidecar
 ```
 
+### Train ML models
+
+```bash
+docker exec idop-ml-service python train.py --model-dir /models
+```
+
+Trains three LightGBM models (risk classifier, root cause classifier, latency regressor) using ClickHouse historical data or synthetic fallback (60K samples). Model artifacts are persisted to the `/models` Docker volume.
+
 ### Run integration tests
 
 ```bash
 make test            # Runs ingestion-layer/tests/ via pytest
+```
+
+### Run full E2E pipeline test
+
+```bash
+python3 scripts/test_e2e_full.py   # 27 tests across all components
 ```
 
 ### Start the Next.js frontend (development)
@@ -155,6 +189,17 @@ cd vector-pipeline && docker compose up -d
 cd ingestion-layer && make up && make test
 ```
 
+### Port conflict mitigation
+
+- `REDPANDA_CONSOLE_HOST_PORT` defaults to `8080` (Redpanda Console)
+- `LEGACY_SERVER_HOST_PORT` defaults to `8084` in both unified and standalone edge compose files
+
+If a host port is occupied, override at runtime:
+
+```bash
+REDPANDA_CONSOLE_HOST_PORT=28080 LEGACY_SERVER_HOST_PORT=28084 docker compose up -d
+```
+
 ### Key URLs
 
 | Service | URL | Notes |
@@ -164,9 +209,11 @@ cd ingestion-layer && make up && make test
 | Edge Agent API | http://localhost:8688/health | Remapped from 8686 |
 | Vector Aggregator API | http://localhost:8686/health | |
 | Envoy Admin | http://localhost:9901/ready | |
-| Redpanda Console | http://localhost:8080 | Kafka topic UI |
+| Redpanda Console | http://localhost:${REDPANDA_CONSOLE_HOST_PORT:-8080} | Kafka topic UI |
 | ClickHouse HTTP | http://localhost:8123 | SQL queries |
-| Flink Web UI | http://localhost:8081 | Job dashboard |
+| Milvus gRPC | `localhost:${MILVUS_PORT:-19530}` | Vector storage for processed ML vectors |
+| ML Service | http://localhost:8000 | `/enrich-log`, `/predict`, `/health`, `/model-info` |
+| Flink Web UI | http://localhost:8081 | Job dashboard (2 jobs: Hot Path + ML Enrichment) |
 | Prometheus | http://localhost:9090 | |
 | Grafana | http://localhost:3000 | admin / admin |
 | Alertmanager | http://localhost:9093 | |
@@ -190,10 +237,10 @@ cd ingestion-layer && make up && make test
 
 ### Key design decisions
 
-- **Live / mock fallback** — every API route returns `{ source: "live" | "mock", data: … }`. If the backend is unavailable the UI silently falls back to mock data so the frontend is always runnable without Docker.
-- **Multi-tenant** — a `TenantContext` (persisted to `localStorage`) scopes all ClickHouse queries to the selected tenant (`team-alice` … `team-echo`).
-- **Server-side queries** — ClickHouse, Prometheus, and Alertmanager are queried from Next.js API routes, never from the browser, keeping credentials and CORS entirely server-side.
-- **Auto-refresh** — all data views refresh every 30 seconds.
+- **Live / mock fallback** - every API route returns `{ source: "live" | "mock", data: … }`. If the backend is unavailable the UI silently falls back to mock data so the frontend is always runnable without Docker.
+- **Multi-tenant** - a `TenantContext` (persisted to `localStorage`) scopes all ClickHouse queries to the selected tenant (`team-alice` … `team-echo`).
+- **Server-side queries** - ClickHouse, Prometheus, and Alertmanager are queried from Next.js API routes, never from the browser, keeping credentials and CORS entirely server-side.
+- **Auto-refresh** - all data views refresh every 30 seconds.
 
 ### Backend endpoints (configured via env vars or defaults)
 
@@ -219,6 +266,36 @@ All events conform to a 5-tier schema:
 
 Aggregator-added enrichments: `is_anomalous`, `anomaly_reason`, `is_metric`, `is_security_flag`, `is_invalid`, `ml_features`, `aggregator_received_at`.
 
+## ML Pipeline
+
+The ML pipeline operates at two levels:
+
+### Per-Log Enrichment (`/enrich-log`)
+
+Real-time, per-event processing with a fail-open design (never blocks ingestion):
+
+| Stage | Component | Output |
+|-------|-----------|--------|
+| Template Extraction | Streaming Drain algorithm | `template_id` - stable hash of generalized log pattern |
+| Semantic Embedding | `all-MiniLM-L6-v2` (384-dim) | Dense vector capturing log meaning |
+| Feature Fusion | Embedding + context (latency, status, severity, error) | 388-dim fused vector |
+| Anomaly Scoring | IsolationForest + frequency z-score | `anomaly_score` [0,1], `is_anomalous` flag |
+| Vector Storage | Milvus (COSINE index) | ANN-searchable vector for similarity retrieval |
+
+### Windowed Prediction (`/predict`)
+
+Flink aggregates telemetry into 5-minute windows per (tenant, service) and calls the ML service with a 49-feature vector:
+
+| Model | Type | Output | Metric |
+|-------|------|--------|--------|
+| **Incident Risk** | LightGBM binary classifier (calibrated) | `risk_score` [0,1], `risk_level` | ROC-AUC = 1.000 |
+| **Root Cause** | LightGBM 8-class classifier (calibrated) | `predicted_class`, `class_confidence` | F1-macro = 1.000 |
+| **Latency Forecast** | LightGBM regressor | `latency_forecast_ms`, `slo_breach` flag | MAE = 8.6ms, R² = 0.991 |
+
+**Root cause classes**: `normal`, `high_error_rate`, `high_latency`, `gc_pressure`, `connection_failure`, `security_event`, `exception_detected`, `critical_severity`
+
+**Training**: `train.py` loads historical windowed aggregates from ClickHouse (primary) or generates 60K synthetic samples (fallback). Models are persisted to `/models` Docker volume and hot-loaded by the inference service.
+
 ## Port Reference
 
 | Service | External Port | Internal Port | Notes |
@@ -228,23 +305,26 @@ Aggregator-added enrichments: `is_anomalous`, `anomaly_reason`, `is_metric`, `is
 | Vector Edge Syslog | 5140 | 5140 | |
 | Vector Edge TCP JSON | 9001 | 9001 | |
 | Vector Edge API | **8688** | 8686 | Remapped to avoid aggregator clash |
-| Legacy Mock Server | 8084 | 8080 | Remapped to avoid Redpanda Console clash |
+| Legacy Mock Server | `${LEGACY_SERVER_HOST_PORT:-8084}` | 8084 | Host port is configurable |
 | Envoy Ingress | 10000 | 10000 | |
 | Envoy Admin | 9901 | 9901 | |
 | Vector Aggregator API | 8686 | 8686 | |
 | Vector Aggregator OTLP gRPC | **14317** | 4317 | External port remapped |
 | Vector Aggregator HTTP JSON | 8687 | 8687 | |
 | Redpanda Kafka (external) | 19092 | 9092 | |
-| Redpanda Console | 8080 | 8080 | |
+| Redpanda Console | `${REDPANDA_CONSOLE_HOST_PORT:-8080}` | 8080 | Host port is configurable |
 | Redpanda Admin | 9644 | 9644 | |
 | ClickHouse HTTP | 8123 | 8123 | |
 | ClickHouse Native TCP | **19000** | 9000 | Remapped; port 9000 used by aggregator |
+| ML Service (nginx LB) | 8000 | 8000 | `/enrich-log`, `/predict`, `/health` |
+| Milvus gRPC | `${MILVUS_PORT:-19530}` | 19530 | Vector database |
+| Milvus HTTP | `${MILVUS_HTTP_PORT:-9091}` | 9091 | Health check |
 | Flink JobManager UI | 8081 | 8081 | |
 | Prometheus | 9090 | 9090 | |
 | Grafana | 3000 | 3000 | |
 | Alertmanager | 9093 | 9093 | |
-| Portal (nginx) | 7000 | 80 | |
-| Prototype_Frontend (dev) | 4000 | — | `pnpm dev` |
+| Portal (nginx) | 7000 | 7000 | |
+| Prototype_Frontend (dev) | 4000 | - | `pnpm dev` |
 
 ## Makefile Reference (root)
 
@@ -271,9 +351,30 @@ Aggregator-added enrichments: `is_anomalous`, `anomaly_reason`, `is_metric`, `is
 | Vector Unit Tests | `vector-pipeline/vector.toml` (`[[tests]]`) | Edge transforms (T0/T1/T2) |
 | Ingestion Integration | `ingestion-layer/tests/` | Aggregator routing, ClickHouse, Flink |
 | E2E Data Generator | `scripts/generate-e2e-data.py` | Full pipeline smoke test with ClickHouse verification |
+| **Full E2E Pipeline** | `scripts/test_e2e_full.py` | **27 tests** across all components (see below) |
+
+### Full E2E Test Coverage (`scripts/test_e2e_full.py`)
+
+| Category | Tests | What is verified |
+|----------|-------|------------------|
+| Service Health | 11 | All containers respond on health endpoints |
+| Redpanda Topics | 1 | All 6 required topics exist |
+| Data Ingestion | 1 | Events accepted by Vector Aggregator |
+| ClickHouse Storage | 4 | Tables exist, cold path rows, ML predictions table |
+| ML Enrich-Log | 1 | Drain + MiniLM embedding + IsolationForest + Milvus store |
+| ML Predict | 2 | Normal → low risk; Anomalous → high risk + correct root cause |
+| ML Health/Model | 3 | Health endpoint, model info, LightGBM artifacts loaded |
+| Milvus Vectors | 2 | Milvus health + vector storage confirmed |
+| Redpanda Data Flow | 1 | Cold topic data accessible |
+| Flink Jobs | 1 | 2 Flink jobs in RUNNING state |
+
+```bash
+python3 scripts/test_e2e_full.py
+# Expected: TEST SUMMARY: 27/27 passed, 0 failed
+```
 
 See each subfolder's README for detailed test descriptions.
 
 ## License
 
-Academic project — Software Engineering, Spring 2026.
+Academic project - Software Engineering, Spring 2026.

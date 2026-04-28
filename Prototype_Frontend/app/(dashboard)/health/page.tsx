@@ -6,24 +6,30 @@ import { Server, Activity, HardDrive, CheckCircle2, XCircle } from "lucide-react
 export default function HealthPage() {
   const [backendServices, setBackendServices] = useState<any[]>([])
   const [edgeVMs, setEdgeVMs] = useState<any[]>([])
+  const [errorDb, setErrorDb] = useState<any | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
     const fetchHealth = async () => {
       try {
-        const [backendRes, edgeRes] = await Promise.all([
+        const [backendRes, edgeRes, errorDbRes] = await Promise.all([
           fetch("/api/health"),
           fetch("/api/health/edge"),
+          fetch("/api/health/error-db"),
         ])
         
         const backendData = await backendRes.json()
         const edgeData = await edgeRes.json()
+        const errorDbData = await errorDbRes.json()
         
         if (backendData?.data?.services) {
           setBackendServices(backendData.data.services)
         }
         if (edgeData?.data?.vms) {
           setEdgeVMs(edgeData.data.vms)
+        }
+        if (errorDbData?.data?.errorDb) {
+          setErrorDb(errorDbData.data.errorDb)
         }
       } catch (err) {
         console.error("Failed to fetch health data", err)
@@ -54,6 +60,65 @@ export default function HealthPage() {
         </div>
       ) : (
         <div className="space-y-12">
+          {/* Error Vector Database Section */}
+          <section>
+            <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
+              <HardDrive className="w-5 h-5" /> Error Vector Database (Milvus)
+            </h2>
+            {!errorDb ? (
+              <div className="bg-surface-container rounded-xl p-8 border border-border/10 text-center text-muted-foreground">
+                Error database status unavailable.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="bg-surface-container rounded-xl p-5 border border-border/10 shadow-sm">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Milvus Endpoint</p>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">{errorDb.milvus?.name || "Milvus"}</span>
+                    {errorDb.milvus?.healthy ? (
+                      <span className="text-emerald-500 text-sm font-medium">Alive</span>
+                    ) : (
+                      <span className="text-destructive text-sm font-medium">Offline</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Latency: {Number(errorDb.milvus?.latencyMs || 0)} ms
+                  </p>
+                </div>
+
+                <div className="bg-surface-container rounded-xl p-5 border border-border/10 shadow-sm">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">ML Vector Store</p>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">{errorDb.mlService?.name || "ML Service"}</span>
+                    {errorDb.vectorStore?.connected ? (
+                      <span className="text-emerald-500 text-sm font-medium">Connected</span>
+                    ) : (
+                      <span className="text-destructive text-sm font-medium">Disconnected</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Enabled: {errorDb.vectorStore?.enabled ? "yes" : "no"}
+                  </p>
+                </div>
+
+                <div className="bg-surface-container rounded-xl p-5 border border-border/10 shadow-sm">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Collection</p>
+                  <p className="font-semibold break-all">{errorDb.vectorStore?.collection || "unknown"}</p>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Vector dim: {Number(errorDb.vectorStore?.vectorDim || 0)}
+                  </p>
+                  {errorDb.vectorStore?.lastError ? (
+                    <p className="text-xs text-destructive mt-2 break-all">
+                      Last error: {errorDb.vectorStore.lastError}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-emerald-500 mt-2">No vector store errors</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
           {/* Backend Services Section */}
           <section>
             <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">

@@ -9,6 +9,8 @@ import {
   FLINK_URL,
   ENVOY_ADMIN_URL,
   REDPANDA_ADMIN_URL,
+  MILVUS_HTTP_URL,
+  ML_SERVICE_URL,
   QUERY_TIMEOUT,
   HEALTH_TIMEOUT,
 } from "./config"
@@ -108,6 +110,18 @@ interface ServiceHealthResult {
   latencyMs: number
 }
 
+interface ErrorDatabaseHealth {
+  milvus: ServiceHealthResult
+  mlService: ServiceHealthResult
+  vectorStore: {
+    enabled: boolean
+    connected: boolean
+    collection: string
+    vectorDim: number
+    lastError: string
+  }
+}
+
 async function checkEndpoint(
   name: string,
   url: string
@@ -130,7 +144,49 @@ export async function checkAllServices(): Promise<ServiceHealthResult[]> {
     checkEndpoint("Envoy", `${ENVOY_ADMIN_URL}/ready`),
     checkEndpoint("Redpanda", `${REDPANDA_ADMIN_URL}/v1/status/ready`),
     checkEndpoint("AlertManager", `${ALERTMANAGER_URL}/-/healthy`),
+    checkEndpoint("Milvus", `${MILVUS_HTTP_URL}/healthz`),
+    checkEndpoint("ML Service", `${ML_SERVICE_URL}/health`),
   ])
+}
+
+export async function checkErrorDatabaseHealth(): Promise<ErrorDatabaseHealth> {
+  const [milvus, mlService] = await Promise.all([
+    checkEndpoint("Milvus", `${MILVUS_HTTP_URL}/healthz`),
+    checkEndpoint("ML Service", `${ML_SERVICE_URL}/health`),
+  ])
+
+  let vectorStore = {
+    enabled: false,
+    connected: false,
+    collection: "unknown",
+    vectorDim: 0,
+    lastError: "",
+  }
+
+  try {
+    const response = await fetch(`${ML_SERVICE_URL}/health`, {
+      signal: AbortSignal.timeout(QUERY_TIMEOUT),
+    })
+    if (response.ok) {
+      const payload = await response.json()
+      const store = payload?.vector_store || {}
+      vectorStore = {
+        enabled: Boolean(store.enabled),
+        connected: Boolean(store.connected),
+        collection: String(store.collection || "unknown"),
+        vectorDim: Number(store.vector_dim || 0),
+        lastError: String(store.last_error || ""),
+      }
+    }
+  } catch {
+    // Fail-open: return endpoint health with default vector_store details.
+  }
+
+  return {
+    milvus,
+    mlService,
+    vectorStore,
+  }
 }
 
 // ─── Severity Mapping ────────────────────────────────────────────────────────

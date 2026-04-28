@@ -17,6 +17,7 @@ export async function GET(request: Request) {
       since
         ? `timestamp > parseDateTimeBestEffort('${since.replace(/'/g, "")}') AND ${tc}`
         : `timestamp > now() - INTERVAL 5 MINUTE AND ${tc}`,
+      `service_name != 'vm-heartbeat'`,
     ]
 
     if (level) {

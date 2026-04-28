@@ -1,5 +1,6 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_bool, prompt_u16, SourceContext, SourcePlugin};
+use anyhow::{bail, Result};
 
 /// OpenTelemetry Plugin - Accepts OTEL logs via gRPC and HTTP protocols
 ///
@@ -11,6 +12,40 @@ use crate::plugins::{SourceContext, SourcePlugin};
 pub struct OTelPlugin;
 
 impl SourcePlugin for OTelPlugin {
+    fn name(&self) -> &'static str {
+        "OpenTelemetry"
+    }
+
+    fn allow_multiple(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let grpc_enabled = prompt_bool("Enable OTEL gRPC input?", true)?;
+        let http_enabled = prompt_bool("Enable OTEL HTTP input?", true)?;
+
+        if !grpc_enabled && !http_enabled {
+            bail!("At least one OTEL input must be enabled");
+        }
+
+        let grpc_port = if grpc_enabled {
+            Some(prompt_u16("OTEL gRPC port", 4317)?)
+        } else {
+            None
+        };
+
+        let http_port = if http_enabled {
+            Some(prompt_u16("OTEL HTTP port", 4318)?)
+        } else {
+            None
+        };
+
+        Ok(Source::OTel {
+            grpc_port,
+            http_port,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::OTel {
             grpc_port,

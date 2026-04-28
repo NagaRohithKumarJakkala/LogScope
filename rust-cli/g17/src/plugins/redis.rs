@@ -1,9 +1,24 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 pub struct RedisPlugin;
 
 impl SourcePlugin for RedisPlugin {
+    fn name(&self) -> &'static str {
+        "Redis"
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let path = prompt_required_string("Redis log path", "/var/log/redis/redis-server.log")?;
+        let service_name = prompt_optional_string("Service name (optional)", None)?;
+
+        Ok(Source::Redis {
+            path: Some(path),
+            service_name,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::Redis { path, service_name } = source {
             let log_path = path.clone().unwrap_or("/var/log/redis/redis-server.log".into());

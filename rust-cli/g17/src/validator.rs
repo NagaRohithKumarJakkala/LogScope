@@ -1,4 +1,4 @@
-use crate::config::{Config, Sink, Source};
+use crate::config::{Config, Sink, SinkDeliveryMode, Source};
 use anyhow::{Result, bail};
 use std::collections::HashSet;
 
@@ -91,6 +91,7 @@ fn validate_sinks(cfg: &Config) -> Result<()> {
     for (i, sink) in cfg.sinks.iter().enumerate() {
         validate_sink_protocol(i, sink)?;
         validate_sink_route(i, sink, &route_names)?;
+        validate_sink_delivery_mode(i, sink)?;
     }
 
     Ok(())
@@ -129,4 +130,31 @@ fn validate_sink_route(
         }
     }
     Ok(())
+}
+
+fn validate_sink_delivery_mode(i: usize, sink: &Sink) -> Result<()> {
+    let Some(mode) = sink.delivery_mode.as_ref() else {
+        return Ok(());
+    };
+
+    match mode {
+        SinkDeliveryMode::Local => Ok(()),
+        SinkDeliveryMode::Internet => {
+            if !sink.endpoint.starts_with("https://") {
+                bail!("Sink {} is marked as internet delivery but endpoint is not HTTPS", i);
+            }
+
+            let tls_enabled = sink
+                .tls
+                .as_ref()
+                .and_then(|tls| tls.enabled)
+                .unwrap_or(false);
+
+            if !tls_enabled {
+                bail!("Sink {} is marked as internet delivery but TLS is disabled", i);
+            }
+
+            Ok(())
+        }
+    }
 }

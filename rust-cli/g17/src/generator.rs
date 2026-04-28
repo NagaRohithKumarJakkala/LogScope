@@ -757,21 +757,55 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
              type = \"remap\"\n\
              inputs = [\"{}\"]\n\
              source = '''\n\
+             is_vm_heartbeat = false\n\
+             if exists(.event_type) && !is_null(.event_type) && to_string!(.event_type) == \"vm_heartbeat\" {{\n\
+                 is_vm_heartbeat = true\n\
+             }} else if exists(.command) && !is_null(.command) && contains(to_string!(.command), \"vm_heartbeat\") {{\n\
+                 is_vm_heartbeat = true\n\
+             }}\n\
+             \n\
              if !exists(.event_type) || is_null(.event_type) {{\n\
                  .event_type = \"log\"\n\
              }}\n\
-             .vm_id = get_env_var(\"{}\") ?? \"{}\"\n\
-             .environment = get_env_var(\"{}\") ?? \"{}\"\n\
-             if !exists(.host_name) || is_null(.host_name) || to_string!(.host_name) == \"unknown\" {{\n\
-                 .host_name = get_hostname!()\n\
+             vm_id_from_env = get_env_var(\"{}\") ?? \"\"\n\
+             vm_env_from_env = get_env_var(\"{}\") ?? \"{}\"\n\
+             \n\
+             if is_vm_heartbeat {{\n\
+                 if vm_id_from_env != \"\" {{\n\
+                     .vm_id = vm_id_from_env\n\
+                 }} else if exists(.host) && !is_null(.host) && to_string!(.host) != \"\" {{\n\
+                     .vm_id = to_string!(.host)\n\
+                 }} else {{\n\
+                     .vm_id = get_hostname!()\n\
+                 }}\n\
+                 \n\
+                 .service_name = \"vm-heartbeat\"\n\
+                 .body = \"vm_heartbeat\"\n\
+                 .severity_text = \"INFO\"\n\
+                 .severity = \"info\"\n\
+                 .status_code = 0\n\
+                 .host_name = to_string!(.vm_id)\n\
+             }} else {{\n\
+                 if vm_id_from_env != \"\" {{\n\
+                     .vm_id = vm_id_from_env\n\
+                 }} else {{\n\
+                     .vm_id = \"{}\"\n\
+                 }}\n\
+                 if !exists(.host_name) || is_null(.host_name) || to_string!(.host_name) == \"unknown\" {{\n\
+                     .host_name = get_hostname!()\n\
+                 }}\n\
+             }}\n\
+             \n\
+             if !exists(.environment) || is_null(.environment) || to_string!(.environment) == \"unknown\" {{\n\
+                 .environment = vm_env_from_env\n\
              }}\n\
              .vm_heartbeat_interval_secs = {}\n\
              '''\n\n",
             last_stage,
             vm_id_env,
-            vm_id_default,
             vm_env,
             vm_env_default,
+            vm_id_default,
             interval_secs,
         ));
 

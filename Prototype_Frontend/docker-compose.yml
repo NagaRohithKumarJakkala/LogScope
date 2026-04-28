@@ -16,16 +16,18 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-change-me-in-env}
       # Use host-published ports by default so this compose works with
       # both root stack and ingestion-layer stack startup modes.
-      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
+      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:15011}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-changeme}
-      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://host.docker.internal:9090}
-      ALERTMANAGER_URL: ${ALERTMANAGER_URL:-http://host.docker.internal:9093}
-      VECTOR_HEALTH_URL: ${VECTOR_HEALTH_URL:-http://host.docker.internal:8686}
-      FLINK_URL: ${FLINK_URL:-http://host.docker.internal:8081}
-      ENVOY_ADMIN_URL: ${ENVOY_ADMIN_URL:-http://host.docker.internal:9901}
-      REDPANDA_ADMIN_URL: ${REDPANDA_ADMIN_URL:-http://host.docker.internal:9644}
-      GRAFANA_URL: ${GRAFANA_URL:-http://host.docker.internal:3000}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://host.docker.internal:15014}
+      ALERTMANAGER_URL: ${ALERTMANAGER_URL:-http://host.docker.internal:15016}
+      VECTOR_HEALTH_URL: ${VECTOR_HEALTH_URL:-http://host.docker.internal:15003}
+      FLINK_URL: ${FLINK_URL:-http://host.docker.internal:15013}
+      ENVOY_ADMIN_URL: ${ENVOY_ADMIN_URL:-http://host.docker.internal:15002}
+      REDPANDA_ADMIN_URL: ${REDPANDA_ADMIN_URL:-http://host.docker.internal:15009}
+      GRAFANA_URL: ${GRAFANA_URL:-http://host.docker.internal:15015}
+      MILVUS_HTTP_URL: ${MILVUS_HTTP_URL:-http://host.docker.internal:9091}
+      ML_SERVICE_URL: ${ML_SERVICE_URL:-http://host.docker.internal:8000}
     networks:
       - default
     extra_hosts:

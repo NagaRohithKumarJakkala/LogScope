@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 
   try {
     const tenantId = searchParams.get("tenantId") || "default"
-    const conditions = [`timestamp > now() - INTERVAL ${interval}`, tenantCondition(tenantId)]
+    const conditions = [`timestamp > now() - INTERVAL ${interval}`, tenantCondition(tenantId), `service_name != 'vm-heartbeat'`]
 
     if (query) {
       // Parameterize the search - escape single quotes for ClickHouse

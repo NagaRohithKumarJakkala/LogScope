@@ -1,4 +1,5 @@
-use crate::config::{BufferConfig, Config, Resources, Route, Sink, Source, TLSConfig, Transforms, VMMonitoring};
+use crate::config::{BufferConfig, Config, Resources, Route, Sink, SinkDeliveryMode, Source, TLSConfig, Transforms, VMMonitoring};
+use crate::plugins::{self, source_kind};
 use crate::generator;
 use anyhow::Result;
 use dialoguer::{Input, Select, Confirm};
@@ -38,18 +39,6 @@ fn detect_project_name() -> (String, String) {
     }
 
     ("my-project".to_string(), "using fallback default".to_string())
-}
-
-fn prompt_optional_service() -> Option<String> {
-    let s: String = Input::new()
-        .with_prompt("Service name (optional, press Enter to skip)")
-        .allow_empty(true)
-        .interact_text().unwrap_or_default();
-    if s.trim().is_empty() {
-        None
-    } else {
-        Some(s.trim().to_string())
-    }
 }
 
 fn source_label(source: &Source) -> String {
@@ -164,6 +153,8 @@ pub fn run() -> Result<()> {
     ////////////////////////////////////////////////////////
 
     let mut sources = Vec::new();
+    let plugins = plugins::available_plugins();
+    let plugin_items: Vec<String> = plugins.iter().map(|plugin| plugin.name().to_string()).collect();
 
     println!("\nChoose the sources you want to configure.");
 
@@ -184,16 +175,8 @@ pub fn run() -> Result<()> {
 
         match actions[action_idx] {
             "add source" => {
-                let items = vec![
-                    "otel",
-                    "syslog",
-                    "file",
-                    "docker_logs",
-                    "kafka",
-                    "elasticsearch",
-                    "datadog",
-                    "cancel",
-                ];
+                let mut items = plugin_items.clone();
+                items.push("cancel".to_string());
 
                 let choice = Select::new()
                     .with_prompt("Select source type")
@@ -201,169 +184,26 @@ pub fn run() -> Result<()> {
                     .default(0)
                     .interact()?;
 
-                match items[choice] {
-            "otel" => {
-                if sources.iter().any(|s| matches!(s, Source::OTel { .. })) {
-                    println!("OTEL source already configured. Skipping duplicate.");
+                let selected = &items[choice];
+                if selected == "cancel" {
                     continue;
                 }
 
-                let grpc_port: u16 = Input::new()
-                    .with_prompt("OTEL gRPC port (apps send OTLP/gRPC here)")
-                    .default(4317)
-                    .interact_text()?;
+                let plugin = plugins
+                    .iter()
+                    .find(|plugin| plugin.name() == selected)
+                    .expect("plugin menu and registry out of sync");
 
-                let http_port: u16 = Input::new()
-                    .with_prompt("OTEL HTTP port (apps send OTLP/HTTP here)")
-                    .default(4318)
-                    .interact_text()?;
-
-                sources.push(Source::OTel {
-                    grpc_port: Some(grpc_port),
-                    http_port: Some(http_port),
-                });
-            }
-            "kafka" => {
-                if sources.iter().any(|s| matches!(s, Source::Kafka { .. })) {
-                    println!("Kafka source already configured. Skipping duplicate.");
+                if !plugin.allow_multiple() && sources.iter().any(|source| source_kind(source) == plugin.name()) {
+                    println!("{} source already configured. Skipping duplicate.", plugin.name());
                     continue;
                 }
 
-                let brokers_input: String = Input::new()
-                    .with_prompt("Kafka brokers (comma-separated)")
-                    .default("localhost:9092".into())
-                    .interact_text()?;
-                let brokers: Vec<String> = brokers_input.split(',').map(|s| s.trim().to_string()).collect();
-
-                let topics_input: String = Input::new()
-                    .with_prompt("Kafka topics (comma-separated)")
-                    .default("logs".into())
-                    .interact_text()?;
-                let topics: Vec<String> = topics_input.split(',').map(|s| s.trim().to_string()).collect();
-
-                let group_id: String = Input::new()
-                    .with_prompt("Consumer group ID")
-                    .default("vector-consumer".into())
-                    .interact_text()?;
-
-                sources.push(Source::Kafka {
-                    brokers: Some(brokers),
-                    topics: Some(topics),
-                    group_id: Some(group_id),
-                    auth: None,
-                });
-            }
-            "elasticsearch" => {
-                if sources.iter().any(|s| matches!(s, Source::Elasticsearch { .. })) {
-                    println!("Elasticsearch source already configured. Skipping duplicate.");
-                    continue;
-                }
-
-                let host: String = Input::new()
-                    .with_prompt("Elasticsearch host")
-                    .default("localhost".into())
-                    .interact_text()?;
-
-                let port: u16 = Input::new()
-                    .with_prompt("Elasticsearch port")
-                    .default(9200)
-                    .interact_text()?;
-
-                let index: String = Input::new()
-                    .with_prompt("Index pattern")
-                    .default("logs-*".into())
-                    .interact_text()?;
-
-                sources.push(Source::Elasticsearch {
-                    host: Some(host),
-                    port: Some(port),
-                    index: Some(index),
-                    auth: None,
-                });
-            }
-            "datadog" => {
-                if sources.iter().any(|s| matches!(s, Source::Datadog { .. })) {
-                    println!("Datadog source already configured. Skipping duplicate.");
-                    continue;
-                }
-
-                let api_key: String = Input::new()
-                    .with_prompt("Datadog API key")
-                    .interact_text()?;
-
-                let site: String = Input::new()
-                    .with_prompt("Datadog site (datadoghq.com or datadoghq.eu)")
-                    .default("datadoghq.com".into())
-                    .interact_text()?;
-
-                let service: String = Input::new()
-                    .with_prompt("Service name")
-                    .default("my-service".into())
-                    .interact_text()?;
-
-                sources.push(Source::Datadog {
-                    api_key: Some(api_key),
-                    site: Some(site),
-                    service: Some(service),
-                });
-            }
-            "file" => {
-                let path: String = Input::new()
-                    .with_prompt("File source path")
-                    .default("/var/log/app.log".into())
-                    .interact_text()?;
-
-                let read_from_options = vec!["end", "beginning"];
-                let read_from_idx = Select::new()
-                    .with_prompt("Read from (end=tail new lines, beginning=backfill entire file)")
-                    .items(&read_from_options)
-                    .default(0)
-                    .interact()?;
-
-                let service_name = prompt_optional_service();
-
-                sources.push(Source::File { 
-                    path,
-                    read_from: Some(read_from_options[read_from_idx].to_string()),
-                    service_name,
-                });
-            }
-            "syslog" => {
-                if sources.iter().any(|s| matches!(s, Source::Syslog { .. })) {
-                    println!("Syslog source already configured. Skipping duplicate.");
-                    continue;
-                }
-
-                let port: u16 = Input::new()
-                    .with_prompt("Syslog port (devices/services send syslog here)")
-                    .default(5140)
-                    .interact_text()?;
-
-                let service_name = prompt_optional_service();
-
-                sources.push(Source::Syslog { port, service_name });
-            }
-            "docker_logs" => {
-                if sources.iter().any(|s| matches!(s, Source::DockerLogs { .. })) {
-                    println!("Docker Logs source already configured. Skipping duplicate.");
-                    continue;
-                }
-
-                let containers_input: String = Input::new()
-                    .with_prompt("Include containers (comma-separated, press Enter for all)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let include_containers = if containers_input.trim().is_empty() {
-                    None
-                } else {
-                    Some(containers_input.split(',').map(|s| s.trim().to_string()).collect())
-                };
-
-                sources.push(Source::DockerLogs { include_containers });
-            }
-            "cancel" => {}
-            _ => {}
+                match plugin.prompt() {
+                    Ok(source) => sources.push(source),
+                    Err(err) => {
+                        println!("Failed to configure {}: {}", plugin.name(), err);
+                    }
                 }
             }
             "remove last source" => {
@@ -456,20 +296,33 @@ pub fn run() -> Result<()> {
             .default(0)
             .interact()?;
 
+        let delivery_modes = vec!["local", "internet"];
+        let delivery_mode_idx = Select::new()
+            .with_prompt("Delivery mode")
+            .items(&delivery_modes)
+            .default(0)
+            .interact()?;
+
+        let delivery_mode = match delivery_mode_idx {
+            0 => Some(SinkDeliveryMode::Local),
+            _ => Some(SinkDeliveryMode::Internet),
+        };
+
         let endpoint: String = Input::new()
             .with_prompt("Endpoint")
-            .default(match protocols[p_idx] {
-                "http" => "http://host.docker.internal:15005".into(),
-                "loki" => "http://localhost:3100".into(),
-                "socket" => "127.0.0.1:9000".into(),
-                "console" => "stdout".into(),
-                _ => "".into(),
+            .default(match (protocols[p_idx], delivery_mode.as_ref()) {
+                ("http", Some(SinkDeliveryMode::Internet)) => "https://your-public-domain-or-ip".into(),
+                ("http", _) => "http://host.docker.internal:15005".into(),
+                ("loki", _) => "http://localhost:3100".into(),
+                ("socket", _) => "127.0.0.1:9000".into(),
+                ("console", _) => "stdout".into(),
+                _ => String::new(),
             })
             .interact_text()?;
 
         let enable_tls = Confirm::new()
             .with_prompt("Enable TLS/mTLS for this sink?")
-            .default(endpoint.starts_with("https://"))
+            .default(matches!(delivery_mode, Some(SinkDeliveryMode::Internet)) || endpoint.starts_with("https://"))
             .interact()?;
 
         let tls = if enable_tls {
@@ -543,6 +396,7 @@ pub fn run() -> Result<()> {
             route,
             priority: priority.parse().ok(),
             filter: None,
+            delivery_mode,
             tls,
         });
     }

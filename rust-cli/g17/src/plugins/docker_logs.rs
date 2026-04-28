@@ -1,9 +1,29 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_csv, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 pub struct DockerLogsPlugin;
 
 impl SourcePlugin for DockerLogsPlugin {
+    fn name(&self) -> &'static str {
+        "Docker Logs"
+    }
+
+    fn allow_multiple(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let containers = prompt_csv(
+            "Include containers (comma-separated, leave blank for all)",
+            "",
+        )?;
+
+        Ok(Source::DockerLogs {
+            include_containers: if containers.is_empty() { None } else { Some(containers) },
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::DockerLogs { include_containers } = source {
             ctx.sources.push_str("\n[sources.docker_logs]\n");

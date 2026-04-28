@@ -11,6 +11,7 @@ sinks:
   filter: null
   route: null
   priority: null
+  delivery_mode: local
   tls: null
 routes: null
 resources:

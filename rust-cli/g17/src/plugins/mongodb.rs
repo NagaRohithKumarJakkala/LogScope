@@ -1,9 +1,24 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 pub struct MongoDbPlugin;
 
 impl SourcePlugin for MongoDbPlugin {
+    fn name(&self) -> &'static str {
+        "MongoDB"
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let path = prompt_required_string("MongoDB log path", "/var/log/mongodb/mongod.log")?;
+        let service_name = prompt_optional_string("Service name (optional)", None)?;
+
+        Ok(Source::MongoDb {
+            path: Some(path),
+            service_name,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::MongoDb { path, service_name } = source {
             let log_path = path.clone().unwrap_or("/var/log/mongodb/mongod.log".into());

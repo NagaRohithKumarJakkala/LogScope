@@ -1,11 +1,48 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::config::KafkaAuth;
+use crate::plugins::{prompt_bool, prompt_csv, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 /// Kafka Plugin - Ingests logs from Apache Kafka topics
 /// Supports authentication, multiple brokers and topics, and TLS encryption
 pub struct KafkaPlugin;
 
 impl SourcePlugin for KafkaPlugin {
+    fn name(&self) -> &'static str {
+        "Kafka"
+    }
+
+    fn allow_multiple(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let brokers = prompt_csv("Kafka brokers (comma-separated)", "localhost:9092")?;
+        let topics = prompt_csv("Kafka topics (comma-separated)", "logs")?;
+        let group_id = prompt_required_string("Consumer group ID", "g17-collector")?;
+
+        let auth = if prompt_bool("Configure Kafka authentication?", false)? {
+            let username = prompt_required_string("Kafka username", "")?;
+            let password = prompt_required_string("Kafka password", "")?;
+            let ssl = prompt_bool("Enable Kafka SSL/TLS?", false)?;
+
+            Some(KafkaAuth {
+                username: Some(username),
+                password: Some(password),
+                ssl: Some(ssl),
+            })
+        } else {
+            None
+        };
+
+        Ok(Source::Kafka {
+            brokers: Some(brokers),
+            topics: Some(topics),
+            group_id: Some(group_id),
+            auth,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::Kafka {
             brokers,

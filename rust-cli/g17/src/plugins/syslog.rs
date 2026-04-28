@@ -1,9 +1,21 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_u16, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 pub struct SyslogPlugin;
 
 impl SourcePlugin for SyslogPlugin {
+    fn name(&self) -> &'static str {
+        "Syslog"
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let port = prompt_u16("Syslog port (devices/services send syslog here)", 5140)?;
+        let service_name = prompt_optional_string("Service name (optional)", None)?;
+
+        Ok(Source::Syslog { port, service_name })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::Syslog { port, service_name } = source {
             ctx.sources.push_str("\n[sources.syslog_logs]\n");

@@ -1,9 +1,24 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 pub struct NodeJsPlugin;
 
 impl SourcePlugin for NodeJsPlugin {
+    fn name(&self) -> &'static str {
+        "Node.js"
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let path = prompt_required_string("Node.js log path", "/var/log/nodejs/app.log")?;
+        let service_name = prompt_optional_string("Service name (optional)", None)?;
+
+        Ok(Source::NodeJs {
+            path: Some(path),
+            service_name,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::NodeJs { path, service_name } = source {
             let log_path = path.clone().unwrap_or("/var/log/nodejs/app.log".into());

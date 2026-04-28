@@ -10,26 +10,26 @@ export async function GET() {
       SELECT 
         host_name as vm_id, 
         environment as env, 
-        max(timestamp) as last_seen
+        formatDateTime(max(timestamp), '%H:%i:%S', 'Asia/Kolkata') as last_seen,
+        dateDiff('second', max(timestamp), now()) as age_seconds
       FROM telemetry.logs
       WHERE timestamp > now() - INTERVAL 1 HOUR 
-        AND event_type = 'vm_heartbeat'
+        AND service_name = 'vm-heartbeat'
+        AND host_name != ''
+        AND host_name != 'unknown'
       GROUP BY host_name, environment
       ORDER BY last_seen DESC
     `)
 
     const vms = (result.data as any[]).map((row) => {
-      // Calculate how many seconds ago we last saw this VM
-      const lastSeenTs = new Date(row.last_seen + "Z").getTime()
-      const now = Date.now()
-      // Clickhouse usually returns UTC timestamps, so we calculate difference
-      const diffSeconds = Math.max(0, (now - lastSeenTs) / 1000)
+      const ageSeconds = Math.max(0, Number(row.age_seconds || 0))
 
       return {
         id: row.vm_id,
         environment: row.env,
-        lastSeen: formatTimestamp(row.last_seen),
-        isAlive: diffSeconds < 120, // Alive if seen in the last 2 minutes
+        lastSeen: row.last_seen || "unknown",
+        ageSeconds,
+        isAlive: ageSeconds < 120, // Alive if seen in the last 2 minutes
       }
     })
 

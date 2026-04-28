@@ -9,10 +9,12 @@ services:
       - "3001:3001"
     environment:
       - CHOKIDAR_USEPOLLING=true
+    extra_hosts:
+      - "host.docker.internal:172.17.0.1"
     logging:
       driver: syslog
       options:
-        syslog-address: ${SYSLOG_ADDRESS:-tcp://localhost:15140}
+        syslog-address: ${SYSLOG_ADDRESS:-tcp://127.0.0.1:15140}
         tag: button-demo-app
     volumes:
       - ./:/app

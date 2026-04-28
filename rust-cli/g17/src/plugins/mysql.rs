@@ -1,5 +1,6 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 /// MySQL Plugin - Collects logs from MySQL/MariaDB log files
 ///
@@ -10,6 +11,20 @@ use crate::plugins::{SourceContext, SourcePlugin};
 pub struct MySqlPlugin;
 
 impl SourcePlugin for MySqlPlugin {
+    fn name(&self) -> &'static str {
+        "MySQL"
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let path = prompt_required_string("MySQL log path", "/var/log/mysql/*.log")?;
+        let service_name = prompt_optional_string("Service name (optional)", None)?;
+
+        Ok(Source::MySql {
+            path: Some(path),
+            service_name,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::MySql { path, service_name } = source {
             let log_path = path.clone().unwrap_or("/var/log/mysql/*.log".into());

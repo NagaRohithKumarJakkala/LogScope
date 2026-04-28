@@ -11,6 +11,8 @@ export const FLINK_URL = process.env.FLINK_URL || "http://localhost:15013"
 export const ENVOY_ADMIN_URL = process.env.ENVOY_ADMIN_URL || "http://localhost:15002"
 export const REDPANDA_ADMIN_URL = process.env.REDPANDA_ADMIN_URL || "http://localhost:15009"
 export const GRAFANA_URL = process.env.GRAFANA_URL || "http://localhost:15015"
+export const MILVUS_HTTP_URL = process.env.MILVUS_HTTP_URL || "http://localhost:9091"
+export const ML_SERVICE_URL = process.env.ML_SERVICE_URL || "http://localhost:8000"
 
 export const QUERY_TIMEOUT = 5000
 export const HEALTH_TIMEOUT = 2000

@@ -1,11 +1,45 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::config::ElasticsearchAuth;
+use crate::plugins::{prompt_bool, prompt_required_string, prompt_u16, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 /// Elasticsearch Plugin - Queries logs from Elasticsearch indices
 /// Supports authentication, custom host/port, and index patterns
 pub struct ElasticsearchPlugin;
 
 impl SourcePlugin for ElasticsearchPlugin {
+    fn name(&self) -> &'static str {
+        "Elasticsearch"
+    }
+
+    fn allow_multiple(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let host = prompt_required_string("Elasticsearch host", "localhost")?;
+        let port = prompt_u16("Elasticsearch port", 9200)?;
+        let index = prompt_required_string("Index pattern", "logs-*")?;
+
+        let auth = if prompt_bool("Configure Elasticsearch basic auth?", false)? {
+            let username = prompt_required_string("Elasticsearch username", "")?;
+            let password = prompt_required_string("Elasticsearch password", "")?;
+            Some(ElasticsearchAuth {
+                username: Some(username),
+                password: Some(password),
+            })
+        } else {
+            None
+        };
+
+        Ok(Source::Elasticsearch {
+            host: Some(host),
+            port: Some(port),
+            index: Some(index),
+            auth,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::Elasticsearch {
             host,

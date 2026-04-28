@@ -153,6 +153,13 @@ pub struct TLSConfig {
     pub key_pass: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SinkDeliveryMode {
+    Local,
+    Internet,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Transforms {
     pub pii_masking: bool,
@@ -166,6 +173,7 @@ pub struct Sink {
     pub filter: Option<String>,
     pub route: Option<String>,
     pub priority: Option<u8>,
+    pub delivery_mode: Option<SinkDeliveryMode>,
     pub tls: Option<TLSConfig>,
 }
 
@@ -964,6 +972,7 @@ mod tests {
             filter: Some("level=ERROR".into()),
             route: Some("errors".into()),
             priority: Some(1),
+            delivery_mode: None,
             tls: None,
         };
 
@@ -982,6 +991,7 @@ mod tests {
             filter: None,
             route: None,
             priority: None,
+            delivery_mode: None,
             tls: None,
         };
 
@@ -1067,6 +1077,7 @@ mod tests {
                 filter: None,
                 route: Some("errors".into()),
                 priority: Some(1),
+                delivery_mode: None,
                 tls: None,
             },
             Sink {
@@ -1075,6 +1086,7 @@ mod tests {
                 filter: None,
                 route: None,
                 priority: Some(2),
+                delivery_mode: None,
                 tls: None,
             },
         ];
@@ -1129,6 +1141,7 @@ mod tests {
                 filter: Some("level=ERROR".into()),
                 route: None,
                 priority: Some(1),
+                delivery_mode: None,
                 tls: None,
             },
             Sink {
@@ -1137,6 +1150,7 @@ mod tests {
                 filter: None,
                 route: None,
                 priority: Some(2),
+                delivery_mode: None,
                 tls: None,
             },
         ];
@@ -1159,6 +1173,7 @@ mod tests {
                 filter: None,
                 route: Some("errors".into()),
                 priority: Some(1),
+                delivery_mode: None,
                 tls: None,
             },
             Sink {
@@ -1167,6 +1182,7 @@ mod tests {
                 filter: None,
                 route: None,
                 priority: Some(2),
+                delivery_mode: None,
                 tls: None,
             },
         ];
@@ -1189,6 +1205,7 @@ mod tests {
                 filter: None,
                 route: None,
                 priority: Some(2),
+                delivery_mode: None,
                 tls: None,
             },
             Sink {
@@ -1197,6 +1214,7 @@ mod tests {
                 filter: None,
                 route: None,
                 priority: Some(1),
+                delivery_mode: None,
                 tls: None,
             },
         ];

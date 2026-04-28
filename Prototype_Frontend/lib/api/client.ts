@@ -26,6 +26,7 @@ export interface DashboardData {
     environment: string
     state: "up" | "degraded" | "down"
     lastSeen: string
+    lastSeenEpochMs: number
     ageSeconds: number
     observedEvents: number
   }[]

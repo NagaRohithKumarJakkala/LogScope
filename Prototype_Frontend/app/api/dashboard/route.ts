@@ -108,6 +108,7 @@ export async function GET(request: Request) {
             any(environment) as environment,
             count() as observed_events,
             formatDateTime(max(timestamp), '%H:%i:%S', 'Asia/Kolkata') as last_seen,
+            toUnixTimestamp(max(timestamp)) * 1000 as last_seen_epoch_ms,
             dateDiff('second', max(timestamp), now()) as age_seconds,
             if(
               dateDiff('second', max(timestamp), now()) <= 90,
@@ -117,6 +118,7 @@ export async function GET(request: Request) {
           FROM telemetry.logs
           WHERE timestamp > now() - INTERVAL ${interval}
             AND ${tc}
+            AND service_name = 'vm-heartbeat'
             AND host_name != ''
             AND host_name != 'unknown'
           GROUP BY host_name
@@ -228,6 +230,7 @@ export async function GET(request: Request) {
       environment: r.environment || "unknown",
       state: (r.state || "down") as "up" | "degraded" | "down",
       lastSeen: r.last_seen || "unknown",
+      lastSeenEpochMs: Number(r.last_seen_epoch_ms || 0),
       ageSeconds: Number(r.age_seconds || 0),
       observedEvents: Number(r.observed_events || 0),
     }))

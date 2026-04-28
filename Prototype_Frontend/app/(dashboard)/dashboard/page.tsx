@@ -142,12 +142,13 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStat[]>([])
   const [throughputData, setThroughputData] = useState<{ time: string; cold: number; hot: number; dlq: number }[]>([])
   const [serviceHealth, setServiceHealth] = useState<{ name: string; uptime: number; requests: number; errors: number; latency: number }[]>([])
-  const [vmHealth, setVmHealth] = useState<{ name: string; environment: string; state: "up" | "degraded" | "down"; lastSeen: string; ageSeconds: number; observedEvents: number }[]>([])
+  const [vmHealth, setVmHealth] = useState<{ name: string; environment: string; state: "up" | "degraded" | "down"; lastSeen: string; lastSeenEpochMs: number; ageSeconds: number; observedEvents: number }[]>([])
   const [recentActivity, setRecentActivity] = useState<{ time: string; event: string; type: "success" | "error" | "info" }[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [timeRange, setTimeRange] = useState("24h")
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [dataSource, setDataSource] = useState<"live" | "mock" | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const { tenantId, tenantLabel } = useTenant()
 
   const loadData = useCallback(async () => {
@@ -171,6 +172,11 @@ export default function DashboardPage() {
     setIsLoading(true)
     loadData()
   }, [loadData])
+
+  useEffect(() => {
+    const interval = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(interval)
+  }, [])
 
   // Auto-refresh every 30s
   useEffect(() => {
@@ -356,6 +362,9 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   vmHealth.map((vm, i) => {
+                    const liveAgeSeconds = vm.lastSeenEpochMs > 0
+                      ? Math.max(0, Math.floor((nowMs - vm.lastSeenEpochMs) / 1000))
+                      : vm.ageSeconds
                     const stateStyles = {
                       up: "bg-secondary/10 text-secondary",
                       degraded: "bg-warning/10 text-warning",
@@ -385,7 +394,7 @@ export default function DashboardPage() {
                           </div>
                           <div className="rounded-lg bg-background/40 border border-border/5 p-3">
                             <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Age</p>
-                            <p className="font-mono text-foreground mt-1">{vm.ageSeconds}s</p>
+                            <p className="font-mono text-foreground mt-1">{liveAgeSeconds}s</p>
                           </div>
                         </div>
                       </div>

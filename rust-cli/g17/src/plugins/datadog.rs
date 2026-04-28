@@ -1,11 +1,35 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 /// Datadog Plugin - Integrates with Datadog APM and log collection
 /// Formats logs for Datadog's intake API with proper service tagging
 pub struct DatadogPlugin;
 
 impl SourcePlugin for DatadogPlugin {
+    fn name(&self) -> &'static str {
+        "Datadog"
+    }
+
+    fn allow_multiple(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let api_key = prompt_optional_string(
+            "Datadog API key (optional; can also use DATADOG_API_KEY env var)",
+            None,
+        )?;
+        let site = prompt_required_string("Datadog site", "datadoghq.com")?;
+        let service = prompt_required_string("Service name", "g17-service")?;
+
+        Ok(Source::Datadog {
+            api_key,
+            site: Some(site),
+            service: Some(service),
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::Datadog {
             api_key,

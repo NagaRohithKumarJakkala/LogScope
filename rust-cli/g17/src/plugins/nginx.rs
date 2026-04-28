@@ -1,9 +1,30 @@
 use crate::config::Source;
-use crate::plugins::{SourceContext, SourcePlugin};
+use crate::plugins::{prompt_optional_string, prompt_required_string, SourceContext, SourcePlugin};
+use anyhow::Result;
 
 pub struct NginxPlugin;
 
 impl SourcePlugin for NginxPlugin {
+    fn name(&self) -> &'static str {
+        "Nginx"
+    }
+
+    fn allow_multiple(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self) -> Result<Source> {
+        let access_log = prompt_required_string("Nginx access log path", "/var/log/nginx/access.log")?;
+        let error_log = prompt_required_string("Nginx error log path", "/var/log/nginx/error.log")?;
+        let service_name = prompt_optional_string("Service name (optional)", None)?;
+
+        Ok(Source::Nginx {
+            access_log: Some(access_log),
+            error_log: Some(error_log),
+            service_name,
+        })
+    }
+
     fn generate(&self, ctx: &mut SourceContext, source: &Source) {
         if let Source::Nginx {
             access_log,

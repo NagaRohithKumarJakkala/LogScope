@@ -433,5 +433,4 @@ volumes:
 
 networks:
   ingestion-net:
-    external: true
     name: ${INGESTION_NETWORK_NAME:-ingestion-layer_ingestion-net}

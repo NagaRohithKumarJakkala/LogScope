@@ -27,13 +27,8 @@ export function TopBar({ className, query = "", onQueryChange, onRunQuery }: Top
   const isLogsRoute = pathname === "/logs" || pathname.startsWith("/logs/")
 
   const handleSignOut = async () => {
-    try {
-      await fetch("/api/auth/logout", { method: "POST" })
-    } catch {
-      // Ignore logout endpoint failures and still route to login.
-    }
-    toast.success("Signed out")
-    router.push("/login")
+    toast.success("Authentication is disabled")
+    router.push("/logs")
     router.refresh()
   }
 
@@ -99,7 +94,7 @@ export function TopBar({ className, query = "", onQueryChange, onRunQuery }: Top
           className="bg-surface-container border-border/20"
           onClick={handleSignOut}
         >
-          Sign out
+          Reset View
         </Button>
         <Button
           variant="ghost"

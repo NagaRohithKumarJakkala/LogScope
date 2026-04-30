@@ -23,6 +23,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
+from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -34,6 +35,14 @@ from sklearn.feature_extraction.text import HashingVectorizer
 
 from drain import DrainTemplateMiner
 from milvus_store import MilvusVectorStore
+
+try:
+    import clickhouse_connect
+
+    _CLICKHOUSE_AVAILABLE = True
+except Exception:  # pragma: no cover
+    clickhouse_connect = None  # type: ignore
+    _CLICKHOUSE_AVAILABLE = False
 
 log = logging.getLogger("idop.ml-service")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -50,6 +59,13 @@ MILVUS_ENABLED = os.getenv("MILVUS_ENABLED", "true").lower() == "true"
 MILVUS_HOST = os.getenv("MILVUS_HOST", "milvus")
 MILVUS_PORT = int(os.getenv("MILVUS_PORT", "19530"))
 MILVUS_COLLECTION = os.getenv("MILVUS_COLLECTION", "telemetry_log_vectors")
+CLICKHOUSE_ENABLED = os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true"
+CLICKHOUSE_HOST = os.getenv("CLICKHOUSE_HOST", "clickhouse")
+CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
+CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
+CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "changeme")
+CLICKHOUSE_DATABASE = os.getenv("CLICKHOUSE_DATABASE", "telemetry")
+CLICKHOUSE_LOG_TABLE = os.getenv("CLICKHOUSE_LOG_TABLE", "telemetry.logs")
 
 _NOISE_FIELDS = {
     "timestamp",
@@ -270,6 +286,202 @@ _milvus = MilvusVectorStore(
     vector_dim=EMBED_DIM + 4,
 )
 
+
+CLICKHOUSE_LOG_COLUMNS = [
+    "timestamp",
+    "trace_id",
+    "span_id",
+    "parent_span_id",
+    "service_name",
+    "service_version",
+    "tenant_id",
+    "severity_text",
+    "severity",
+    "severity_number",
+    "category",
+    "source_type",
+    "signal_type",
+    "status_code",
+    "body",
+    "error_class",
+    "host_name",
+    "environment",
+    "deployment_id",
+    "duration_ms",
+    "pipeline_ts",
+    "pii_masked",
+    "ml_features",
+    "anomaly_score",
+    "is_anomalous",
+    "anomaly_reason",
+    "is_metric",
+    "is_security_flag",
+    "resource_flat",
+    "aggregator_received_at",
+]
+
+
+def _parse_datetime_utc(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        text = str(value or "").strip()
+        if not text:
+            return datetime.now(timezone.utc)
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+        except Exception:
+            return datetime.now(timezone.utc)
+
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _clickhouse_log_row(event: Dict[str, Any]) -> List[Any]:
+    return [
+        _parse_datetime_utc(event.get("timestamp")),
+        str(event.get("trace_id") or "none"),
+        str(event.get("span_id") or "none"),
+        str(event.get("parent_span_id") or "none"),
+        str(event.get("service_name") or "unknown"),
+        str(event.get("service_version") or ""),
+        str(event.get("tenant_id") or "default"),
+        str(event.get("severity_text") or event.get("severity") or "INFO"),
+        str(event.get("severity") or event.get("severity_text") or "INFO"),
+        int(_severity_num(event)),
+        str(event.get("category") or "otel-application"),
+        str(event.get("source_type") or "otel"),
+        str(event.get("signal_type") or "log"),
+        int(_safe_int(event.get("status_code"), 0)),
+        str(event.get("body") or event.get("message") or ""),
+        str(event.get("error_class") or ""),
+        str(event.get("host_name") or ""),
+        str(event.get("environment") or ""),
+        str(event.get("deployment_id") or ""),
+        float(_safe_float(event.get("duration_ms"), 0.0)),
+        str(event.get("pipeline_ts") or ""),
+        int(_safe_int(event.get("pii_masked"), 1)),
+        str(event.get("ml_features") or "{}"),
+        float(_safe_float(event.get("anomaly_score"), 0.0)),
+        int(_safe_int(event.get("is_anomalous"), 0)),
+        str(event.get("anomaly_reason") or ""),
+        int(_safe_int(event.get("is_metric"), 0)),
+        int(_safe_int(event.get("is_security_flag"), 0)),
+        str(event.get("resource_flat") or "{}"),
+        _parse_datetime_utc(event.get("aggregator_received_at")),
+    ]
+
+
+class ClickHouseLogStore:
+    """Best-effort ClickHouse sink for enriched error logs."""
+
+    def __init__(
+        self,
+        enabled: bool,
+        host: str,
+        port: int,
+        username: str,
+        password: str,
+        database: str,
+        table: str,
+    ) -> None:
+        self.enabled = bool(enabled)
+        self.host = host
+        self.port = int(port)
+        self.username = username
+        self.password = password
+        self.database = database
+        self.table = table
+
+        self._lock = threading.Lock()
+        self._client: Optional[Any] = None
+        self._last_error = ""
+        self._connected = False
+        self._retry_interval_sec = 10.0
+        self._next_retry_ts = 0.0
+
+        if not self.enabled:
+            log.info("ClickHouse log sink disabled via config.")
+            return
+        if not _CLICKHOUSE_AVAILABLE:
+            self.enabled = False
+            self._last_error = "clickhouse_connect_not_installed"
+            log.warning("clickhouse-connect is unavailable; ClickHouse log sink disabled.")
+            return
+
+        try:
+            self._connect()
+        except Exception as exc:
+            self._last_error = str(exc)
+            self._next_retry_ts = time.time() + self._retry_interval_sec
+            log.warning("ClickHouse startup connection failed (will retry lazily): %s", exc)
+
+    def _connect(self) -> None:
+        with self._lock:
+            if self._client is not None:
+                return
+            assert clickhouse_connect is not None
+            self._client = clickhouse_connect.get_client(
+                host=self.host,
+                port=self.port,
+                username=self.username,
+                password=self.password,
+                database=self.database,
+            )
+            self._connected = True
+            self._last_error = ""
+
+    def store_error_log(self, event: Dict[str, Any]) -> bool:
+        if not self.enabled:
+            return False
+
+        try:
+            if self._client is None:
+                now_ts = time.time()
+                if now_ts < self._next_retry_ts:
+                    return False
+                self._connect()
+
+            assert self._client is not None
+            self._client.insert(
+                table=self.table,
+                data=[_clickhouse_log_row(event)],
+                column_names=CLICKHOUSE_LOG_COLUMNS,
+            )
+            self._last_error = ""
+            self._next_retry_ts = 0.0
+            return True
+        except Exception as exc:
+            self._last_error = str(exc)
+            self._client = None
+            self._connected = False
+            self._next_retry_ts = time.time() + self._retry_interval_sec
+            log.warning("ClickHouse insert failed (fail-open): %s", exc)
+            return False
+
+    def health(self) -> Dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "connected": self._connected and self._client is not None,
+            "database": self.database,
+            "table": self.table,
+            "last_error": self._last_error,
+        }
+
+
+_clickhouse = ClickHouseLogStore(
+    enabled=CLICKHOUSE_ENABLED,
+    host=CLICKHOUSE_HOST,
+    port=CLICKHOUSE_PORT,
+    username=CLICKHOUSE_USER,
+    password=CLICKHOUSE_PASSWORD,
+    database=CLICKHOUSE_DATABASE,
+    table=CLICKHOUSE_LOG_TABLE,
+)
+
 class MLPredictor:
     def __init__(self, model_dir="/models"):
         self.model_dir = model_dir
@@ -482,6 +694,9 @@ def enrich_log_event(event: Dict[str, Any]) -> Dict[str, Any]:
             out["anomaly_reason"] = "+".join(reasons)
         else:
             out["anomaly_reason"] = ""
+
+        if _severity_num(out) >= 17 or _safe_int(out.get("status_code"), 0) >= 500:
+            _clickhouse.store_error_log(out)
 
         return out
     except Exception as exc:

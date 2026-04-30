@@ -42,7 +42,7 @@ def _import_app_module():
     return app
 
 
-def _sample_event(body: str) -> dict:
+def _sample_event(body: str, severity_text: str = "ERROR", status_code: int = 503) -> dict:
     return {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "trace_id": "1" * 32,
@@ -50,17 +50,26 @@ def _sample_event(body: str) -> dict:
         "parent_span_id": "none",
         "service_name": "auth",
         "tenant_id": "test-tenant",
-        "severity_text": "ERROR",
-        "severity": "ERROR",
-        "severity_number": 17,
+        "severity_text": severity_text,
+        "severity": severity_text,
+        "severity_number": 17 if severity_text.upper() in {"ERROR", "CRITICAL", "FATAL"} else 9,
         "category": "otel-application",
         "source_type": "otel",
         "signal_type": "log",
-        "status_code": 503,
+        "status_code": status_code,
         "body": body,
         "error_class": "TimeoutError",
         "duration_ms": 123.4,
     }
+
+
+class _CaptureClickHouse:
+    def __init__(self):
+        self.rows = []
+
+    def store_error_log(self, event):
+        self.rows.append(event)
+        return True
 
 
 def test_enrichment_populates_features_and_anomaly_fields(monkeypatch):
@@ -105,3 +114,26 @@ def test_anomaly_score_is_valid_range():
 
     assert 0.0 <= score <= 1.0
     assert int(out["is_anomalous"]) in (0, 1)
+
+
+def test_error_logs_are_forwarded_to_clickhouse(monkeypatch):
+    app = _import_app_module()
+    capture = _CaptureClickHouse()
+    monkeypatch.setattr(app, "_clickhouse", capture, raising=True)
+
+    out = app.enrich_log_event(_sample_event("Database timeout while writing record"))
+
+    assert out["severity_text"] == "ERROR"
+    assert len(capture.rows) == 1
+    assert capture.rows[0]["body"] == "Database timeout while writing record"
+
+
+def test_non_error_logs_do_not_use_clickhouse(monkeypatch):
+    app = _import_app_module()
+    capture = _CaptureClickHouse()
+    monkeypatch.setattr(app, "_clickhouse", capture, raising=True)
+
+    out = app.enrich_log_event(_sample_event("Startup complete", severity_text="INFO", status_code=200))
+
+    assert out["severity_text"] == "INFO"
+    assert capture.rows == []

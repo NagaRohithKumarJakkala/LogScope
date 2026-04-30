@@ -87,7 +87,11 @@ class TestHotColdRouting:
         assert len(messages) > 0, "Expected event on telemetry-cold"
 
     def test_error_event_routes_to_hot_and_cold(self):
-        """CRITICAL severity event should go to both telemetry-hot and telemetry-cold."""
+        """CRITICAL severity event should go to both telemetry-hot and telemetry-cold.
+        
+        Errors are anomalies → hot path (ML/alerting)
+        Cold path archives all events (hot + non-anomalous) → ClickHouse/frontend
+        """
         hot_consumer = get_kafka_consumer("telemetry-hot")
         cold_consumer = get_kafka_consumer("telemetry-cold")
 
@@ -112,8 +116,8 @@ class TestHotColdRouting:
         hot_consumer.close()
         cold_consumer.close()
 
-        assert len(hot_messages) > 0, "Expected event on telemetry-hot"
-        assert len(cold_messages) > 0, "Expected event on telemetry-cold"
+        assert len(hot_messages) > 0, "Expected event on telemetry-hot (anomaly path)"
+        assert len(cold_messages) > 0, "Expected event on telemetry-cold (archive for ClickHouse)"
 
     def test_security_event_routes_to_hot(self):
         """Security-related log should be flagged and routed to hot."""

@@ -9,6 +9,8 @@ export interface PredictionData {
   risk_level: string
   predicted_class: string
   class_confidence: number
+  root_cause_service: string
+  root_cause_service_confidence: number
   latency_forecast_ms: number
   slo_breach: boolean
   slo_breach_risk: number
@@ -26,6 +28,8 @@ const MOCK_PREDICTIONS: PredictionData[] = [
     risk_level: "critical",
     predicted_class: "high_error_rate",
     class_confidence: 0.91,
+    root_cause_service: "payment-gateway",
+    root_cause_service_confidence: 0.84,
     latency_forecast_ms: 1340,
     slo_breach: true,
     slo_breach_risk: 0.93,
@@ -41,6 +45,8 @@ const MOCK_PREDICTIONS: PredictionData[] = [
     risk_level: "high",
     predicted_class: "high_latency",
     class_confidence: 0.78,
+    root_cause_service: "cache-layer",
+    root_cause_service_confidence: 0.69,
     latency_forecast_ms: 820,
     slo_breach: false,
     slo_breach_risk: 0.62,
@@ -70,6 +76,8 @@ export async function GET(request: Request) {
       argMax(risk_level,        predicted_at) AS risk_level,
       argMax(predicted_class,   predicted_at) AS predicted_class,
       argMax(class_confidence,  predicted_at) AS class_confidence,
+      argMax(root_cause_service, predicted_at) AS root_cause_service,
+      argMax(root_cause_service_confidence, predicted_at) AS root_cause_service_confidence,
       argMax(latency_forecast_ms, predicted_at) AS latency_forecast_ms,
       argMax(slo_breach,        predicted_at) AS slo_breach,
       argMax(slo_breach_risk,   predicted_at) AS slo_breach_risk,
@@ -108,6 +116,8 @@ export async function GET(request: Request) {
         risk_level: String(row.risk_level ?? "unknown"),
         predicted_class: String(row.predicted_class ?? "unknown"),
         class_confidence: Number(row.class_confidence ?? 0),
+        root_cause_service: String(row.root_cause_service ?? "unknown"),
+        root_cause_service_confidence: Number(row.root_cause_service_confidence ?? 0),
         latency_forecast_ms: Number(row.latency_forecast_ms ?? 0),
         slo_breach: Boolean(Number(row.slo_breach ?? 0)),
         slo_breach_risk: Number(row.slo_breach_risk ?? 0),

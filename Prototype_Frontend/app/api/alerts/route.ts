@@ -259,6 +259,7 @@ export async function GET(request: Request) {
       const confidence = Number(row.class_confidence)
       const riskLevel = String(row.risk_level || "high")
       const predictedClass = String(row.predicted_class || "unknown")
+      const rootCauseService = String(row.root_cause_service || "unknown")
       const forecastMs = Math.round(Number(row.latency_forecast_ms || 0))
       const sloBreach = Number(row.slo_breach || 0) === 1
 
@@ -267,7 +268,7 @@ export async function GET(request: Request) {
         alerts.push({
           id: `ch-ml-${row.service_name}`,
           name: "ML Risk Prediction",
-          description: `${(risk * 100).toFixed(0)}% incident risk predicted (${riskLevel}) — likely cause: ${predictedClass} (${(confidence * 100).toFixed(0)}% confidence), forecast p95: ${forecastMs}ms${sloBreach ? " (SLO breach risk)" : ""}`,
+          description: `${(risk * 100).toFixed(0)}% incident risk predicted (${riskLevel}) — likely cause: ${predictedClass} (${(confidence * 100).toFixed(0)}% confidence), root service: ${rootCauseService}, forecast p95: ${forecastMs}ms${sloBreach ? " (SLO breach risk)" : ""}`,
           severity: risk >= 0.85 ? "critical" : "warning",
           status: "firing",
           service: row.service_name,

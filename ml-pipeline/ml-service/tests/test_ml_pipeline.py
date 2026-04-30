@@ -1,4 +1,5 @@
 import json
+import asyncio
 import os
 import sys
 import time
@@ -137,3 +138,18 @@ def test_non_error_logs_do_not_use_clickhouse(monkeypatch):
 
     assert out["severity_text"] == "INFO"
     assert capture.rows == []
+
+
+def test_predict_fallback_includes_root_cause_service_fields():
+    app = _import_app_module()
+
+    result = asyncio.run(
+        app.predict_compat({
+            "service_name": "auth-api",
+            "tenant_id": "test-tenant",
+        })
+    )
+
+    assert "root_cause_service" in result
+    assert "root_cause_service_confidence" in result
+    assert result["root_cause_service"] == "unknown"

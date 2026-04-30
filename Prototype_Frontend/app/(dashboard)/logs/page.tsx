@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 
+const LOG_REFRESH_INTERVAL_MS = 5000
+
 export default function LogsPage() {
   const [query, setQuery] = useState("")
   // queryRef lets loadData read the current query without it being a dep
@@ -32,12 +34,15 @@ export default function LogsPage() {
   const [pageSize, setPageSize] = useState(50)
   const [currentPage, setCurrentPage] = useState(0)
   const { tenantId } = useTenant()
+  const isFetchingRef = useRef(false)
 
   const offset = currentPage * pageSize
 
   // loadData deps: filters, timeRange, tenantId, currentPage, pageSize, offset
-  const loadData = useCallback(async () => {
-    setIsLoading(true)
+  const loadData = useCallback(async (showLoading = true) => {
+    if (isFetchingRef.current) return
+    isFetchingRef.current = true
+    if (showLoading) setIsLoading(true)
     try {
       const serviceFilter = filters.find((f) => f.label === "Service")?.value || ""
       const levelFilter = filters.find((f) => f.label === "Level")?.value || ""
@@ -70,7 +75,8 @@ export default function LogsPage() {
     } catch {
       setDataSource(null)
     } finally {
-      setIsLoading(false)
+      if (showLoading) setIsLoading(false)
+      isFetchingRef.current = false
     }
   }, [filters, timeRange, tenantId, currentPage, pageSize, offset])
 
@@ -85,9 +91,9 @@ export default function LogsPage() {
     loadData()
   }, [loadData])
 
-  // Auto-refresh every 30s
+  // Auto-refresh logs in the background so newly ingested records appear without a manual reload.
   useEffect(() => {
-    const interval = setInterval(loadData, 30000)
+    const interval = setInterval(() => loadData(false), LOG_REFRESH_INTERVAL_MS)
     return () => clearInterval(interval)
   }, [loadData])
 
@@ -225,4 +231,3 @@ export default function LogsPage() {
     </>
   )
 }
-

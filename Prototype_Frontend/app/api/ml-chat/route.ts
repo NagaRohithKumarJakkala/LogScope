@@ -104,6 +104,8 @@ async function handlePredictQuestion(payload: Record<string, unknown>): Promise<
     `- risk_level: ${String(pred.risk_level ?? "unknown")}`,
     `- predicted_class: ${String(pred.predicted_class ?? "unknown")}`,
     `- class_confidence: ${Number(pred.class_confidence ?? 0).toFixed(3)}`,
+    `- root_cause_service: ${String(pred.root_cause_service ?? "unknown")}`,
+    `- root_cause_service_confidence: ${Number(pred.root_cause_service_confidence ?? 0).toFixed(3)}`,
     `- latency_forecast_ms: ${Number(pred.latency_forecast_ms ?? 0).toFixed(2)}`,
     `- slo_breach: ${Boolean(pred.slo_breach)}`,
     `- inference_succeeded: ${Boolean(pred.inference_succeeded)}`,

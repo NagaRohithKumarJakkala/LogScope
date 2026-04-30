@@ -75,6 +75,22 @@ ROOT_CAUSE_CLASSES: List[str] = [
     "connection_failure", "security_event", "exception_detected", "critical_severity",
 ]
 
+ROOT_CAUSE_SERVICE_CLASSES: List[str] = [
+    "unknown",
+    "api-gateway",
+    "ingress-gateway",
+    "auth-api",
+    "payment-svc",
+    "payment-gateway",
+    "cache-layer",
+    "database",
+    "order-service",
+    "search-service",
+    "notification-service",
+    "analytics-engine",
+    "user-service",
+]
+
 MODEL_VERSION = "v2.0.0"
 
 
@@ -152,10 +168,31 @@ def _semantic_vector_for_class(cls: str, rng: Optional[np.random.Generator] = No
     return np.clip(base, -1.0, 1.0).astype(np.float32)
 
 
+def _root_cause_service_for_class(cls: str, rng: np.random.Generator) -> str:
+    if cls == "normal":
+        return "unknown"
+    if cls == "high_error_rate":
+        return rng.choice(["api-gateway", "auth-api", "payment-gateway", "payment-svc"])
+    if cls == "high_latency":
+        return rng.choice(["payment-gateway", "analytics-engine", "search-service", "user-service"])
+    if cls == "gc_pressure":
+        return rng.choice(["user-service", "notification-service", "cache-layer"])
+    if cls == "connection_failure":
+        return rng.choice(["ingress-gateway", "cache-layer", "database", "search-service"])
+    if cls == "security_event":
+        return rng.choice(["auth-api", "ingress-gateway", "api-gateway"])
+    if cls == "exception_detected":
+        return rng.choice(["api-gateway", "order-service", "user-service", "database"])
+    if cls == "critical_severity":
+        return rng.choice(["payment-gateway", "api-gateway", "ingress-gateway"])
+    return "unknown"
+
+
 def _generate_class_samples(cls: str, n: int, rng: np.random.Generator) -> List[List]:
     rows: List[List] = []
     for _ in range(n):
         f = _base_features(rng)
+        root_cause_service = _root_cause_service_for_class(cls, rng)
 
         if cls == "normal":
             f["rate_error_rate"] = float(rng.beta(1, 20))
@@ -246,7 +283,7 @@ def _generate_class_samples(cls: str, n: int, rng: np.random.Generator) -> List[
             else:
                 row_values.append(max(value, 0.0))
 
-        rows.append(row_values + [cls, is_anomalous])
+        rows.append(row_values + [cls, root_cause_service, is_anomalous])
     return rows
 
 
@@ -269,7 +306,7 @@ def generate_synthetic_data(n_samples: int = 60000, seed: int = 42) -> pd.DataFr
     for cls, w in class_weights.items():
         rows.extend(_generate_class_samples(cls, int(n_samples * w), rng))
 
-    df = pd.DataFrame(rows, columns=FEATURE_NAMES + ["root_cause", "is_anomalous"])
+    df = pd.DataFrame(rows, columns=FEATURE_NAMES + ["root_cause", "root_cause_service", "is_anomalous"])
     for col in FEATURE_NAMES:
         if col in SEMANTIC_FEATURE_NAMES:
             df[col] = df[col].clip(-1.0, 1.0)
@@ -291,6 +328,48 @@ _REASON_MAP: Dict[str, str] = {
     "sampled_metric": "normal",
     "": "normal",
 }
+
+
+_SERVICE_REASON_MAP: Dict[str, str] = {
+    "high_gc_pause": "user-service",
+    "connection_failure": "database",
+    "server_error": "api-gateway",
+    "exception_detected": "api-gateway",
+    "security_event": "auth-api",
+    "high_latency": "payment-gateway",
+    "critical_severity": "ingress-gateway",
+    "sampled_metric": "unknown",
+    "": "unknown",
+}
+
+
+def _derive_root_cause_service(row: pd.Series) -> str:
+    service_name = str(row.get("service_name", "unknown") or "unknown")
+    root_cause = str(row.get("root_cause", "normal") or "normal")
+    if root_cause == "normal":
+        return "unknown"
+
+    body_text = f"{str(row.get('error_class', ''))} {str(row.get('body', ''))}".lower()
+
+    if any(token in body_text for token in ["redis", "cache"]):
+        return "cache-layer"
+    if any(token in body_text for token in ["sql", "db", "database", "postgres", "mysql"]):
+        return "database"
+    if any(token in body_text for token in ["auth", "ldap", "token", "jwt"]):
+        return "auth-api"
+    if any(token in body_text for token in ["payment", "stripe", "charge"]):
+        return "payment-gateway"
+    if any(token in body_text for token in ["search", "index"]):
+        return "search-service"
+    if any(token in body_text for token in ["notify", "push", "sms", "email"]):
+        return "notification-service"
+    if any(token in body_text for token in ["gateway", "ingress", "proxy"]):
+        return "ingress-gateway"
+
+    if service_name in ROOT_CAUSE_SERVICE_CLASSES and service_name != "unknown":
+        return service_name
+
+    return _SERVICE_REASON_MAP.get(str(row.get("root_cause", "")), "unknown")
 
 
 def load_clickhouse_data(
@@ -346,7 +425,9 @@ def load_clickhouse_data(
         countIf(JSONExtractString(ml_features,'log_body_category')='normal_operation')   / count() AS cat_normal_operation,
         countIf(is_security_flag = 1)                   AS sec_event_count,
         max(is_anomalous)                               AS is_anomalous,
-        any(anomaly_reason)                             AS root_cause
+        any(anomaly_reason)                             AS root_cause,
+        any(error_class)                                AS error_class,
+        any(body)                                       AS body
     FROM telemetry.logs
     WHERE timestamp > now() - INTERVAL {lookback_hours} HOUR
     GROUP BY
@@ -378,6 +459,10 @@ def load_clickhouse_data(
             if int(r.get("is_anomalous", 0)) == 1 else "normal",
             axis=1,
         )
+        df["root_cause_service"] = df.apply(
+            lambda r: _derive_root_cause_service(r) if int(r.get("is_anomalous", 0)) == 1 else "unknown",
+            axis=1,
+        )
 
         sem_matrix = np.vstack([
             _semantic_vector_for_class(str(cls))
@@ -394,7 +479,7 @@ def load_clickhouse_data(
             else:
                 df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0).clip(lower=0)
         log.info("Loaded %d training windows from ClickHouse", len(df))
-        return df[FEATURE_NAMES + ["root_cause", "is_anomalous"]].copy()
+        return df[FEATURE_NAMES + ["root_cause", "root_cause_service", "is_anomalous"]].copy()
     except Exception as exc:
         log.warning("ClickHouse data load failed: %s", exc)
         return None
@@ -423,6 +508,7 @@ def train_all_models(
     X = np.asarray(df[FEATURE_NAMES].to_numpy(), dtype=np.float32)
     y_binary = np.asarray(df["is_anomalous"].to_numpy(), dtype=np.int32)
     y_class = np.asarray(df["root_cause"].astype(str).to_numpy())
+    y_service = np.asarray(df["root_cause_service"].astype(str).to_numpy())
     y_lat = X[:, FEATURE_NAMES.index("lat_p95_ms")].copy()
 
     metrics: Dict[str, Any] = {}
@@ -482,6 +568,38 @@ def train_all_models(
     }
     log.info("Cause model → F1-macro=%.3f  classes=%s", metrics["cause"]["f1_macro"], list(le.classes_))
 
+    # ── 2b. Root Cause Service (multiclass) ─────────────────────────────────
+    log.info("Training root cause service classifier…")
+    service_encoder = LabelEncoder()
+    y_service_cls = service_encoder.fit_transform(y_service)
+    X_tr2b, X_val2b, y_tr2b, y_val2b = train_test_split(
+        X, y_service_cls, test_size=0.2, random_state=42, stratify=y_service_cls
+    )
+    service_model = lgb.LGBMClassifier(
+        n_estimators=500, learning_rate=0.05, num_leaves=63, max_depth=8,
+        min_child_samples=20, subsample=0.8, colsample_bytree=0.8,
+        class_weight="balanced", objective="multiclass",
+        num_class=len(service_encoder.classes_), random_state=42, n_jobs=-1, verbose=-1,
+    )
+    service_model.fit(
+        X_tr2b, y_tr2b,
+        eval_set=[(X_val2b, y_val2b)],
+        callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(period=-1)],
+    )
+    service_cal = CalibratedClassifierCV(service_model, cv="prefit", method="isotonic")  # type: ignore[arg-type]
+    service_cal.fit(X_val2b, y_val2b)
+    y_pred2b = service_cal.predict(X_val2b)
+    metrics["service_cause"] = {
+        "f1_macro": round(float(f1_score(y_val2b, y_pred2b, average="macro")), 4),
+        "f1_weighted": round(float(f1_score(y_val2b, y_pred2b, average="weighted")), 4),
+        "classes": list(service_encoder.classes_),
+    }
+    log.info(
+        "Service cause model → F1-macro=%.3f  classes=%s",
+        metrics["service_cause"]["f1_macro"],
+        list(service_encoder.classes_),
+    )
+
     # ── 3. Latency Forecast (regression) ────────────────────────────────────
     log.info("Training latency forecast model…")
     X_tr3, X_val3, y_tr3, y_val3 = train_test_split(X, y_lat, test_size=0.2, random_state=42)
@@ -509,8 +627,10 @@ def train_all_models(
     }
     joblib.dump(risk_cal,              model_dir / "risk_model.pkl")
     joblib.dump(cause_cal,             model_dir / "cause_model.pkl")
+    joblib.dump(service_cal,           model_dir / "service_cause_model.pkl")
     joblib.dump(lat_model,             model_dir / "latency_model.pkl")
     joblib.dump(le,                    model_dir / "cause_encoder.pkl")
+    joblib.dump(service_encoder,        model_dir / "service_cause_encoder.pkl")
     joblib.dump(feature_importances,   model_dir / "feature_importances.pkl")
 
     meta = {
@@ -521,6 +641,7 @@ def train_all_models(
         "semantic_feature_count": len(SEMANTIC_FEATURE_NAMES),
         "feature_names": FEATURE_NAMES,
         "root_cause_classes": list(le.classes_),
+        "root_cause_service_classes": list(service_encoder.classes_),
         "metrics": metrics,
         "data_source": data_source,
     }

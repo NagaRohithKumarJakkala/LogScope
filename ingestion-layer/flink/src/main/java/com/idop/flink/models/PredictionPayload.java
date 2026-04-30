@@ -13,6 +13,7 @@ import java.util.UUID;
  * Carries three prediction heads per 5-minute window:
  *   1. Incident risk  — risk_score [0,1] + risk_level enum
  *   2. Root cause     — predicted_class + class_confidence [0,1]
+ *   2b. Root cause service — root_cause_service + confidence
  *   3. Latency        — latency_forecast_ms + slo_breach flag + slo_breach_risk [0,1]
  *
  * Published to the ml-predictions Kafka topic, consumed by ClickHouse MV
@@ -54,6 +55,12 @@ public class PredictionPayload implements Serializable {
 
     @JsonProperty("class_confidence")
     private double classConfidence;
+
+    @JsonProperty("root_cause_service")
+    private String rootCauseService;
+
+    @JsonProperty("root_cause_service_confidence")
+    private double rootCauseServiceConfidence;
 
     // ── Latency forecast head ──
     @JsonProperty("latency_forecast_ms")
@@ -97,6 +104,8 @@ public class PredictionPayload implements Serializable {
         p.riskLevel = "unknown";
         p.predictedClass = "unknown";
         p.classConfidence = 0.0;
+        p.rootCauseService = "unknown";
+        p.rootCauseServiceConfidence = 0.0;
         p.latencyForecastMs = -1.0;
         p.sloBreach = false;
         p.sloBreachRisk = 0.0;
@@ -137,6 +146,12 @@ public class PredictionPayload implements Serializable {
 
     public double getClassConfidence() { return classConfidence; }
     public void setClassConfidence(double v) { this.classConfidence = v; }
+
+    public String getRootCauseService() { return rootCauseService; }
+    public void setRootCauseService(String v) { this.rootCauseService = v; }
+
+    public double getRootCauseServiceConfidence() { return rootCauseServiceConfidence; }
+    public void setRootCauseServiceConfidence(double v) { this.rootCauseServiceConfidence = v; }
 
     public double getLatencyForecastMs() { return latencyForecastMs; }
     public void setLatencyForecastMs(double v) { this.latencyForecastMs = v; }

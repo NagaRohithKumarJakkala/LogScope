@@ -487,8 +487,10 @@ class MLPredictor:
         self.model_dir = model_dir
         self.risk_model = None
         self.cause_model = None
+        self.service_cause_model = None
         self.latency_model = None
         self.cause_encoder = None
+        self.service_cause_encoder = None
         self.feature_importances = None
         self.load_models()
 
@@ -497,8 +499,14 @@ class MLPredictor:
             if os.path.exists(os.path.join(self.model_dir, "risk_model.pkl")):
                 self.risk_model = joblib.load(os.path.join(self.model_dir, "risk_model.pkl"))
                 self.cause_model = joblib.load(os.path.join(self.model_dir, "cause_model.pkl"))
+                service_model_path = os.path.join(self.model_dir, "service_cause_model.pkl")
+                if os.path.exists(service_model_path):
+                    self.service_cause_model = joblib.load(service_model_path)
                 self.latency_model = joblib.load(os.path.join(self.model_dir, "latency_model.pkl"))
                 self.cause_encoder = joblib.load(os.path.join(self.model_dir, "cause_encoder.pkl"))
+                service_encoder_path = os.path.join(self.model_dir, "service_cause_encoder.pkl")
+                if os.path.exists(service_encoder_path):
+                    self.service_cause_encoder = joblib.load(service_encoder_path)
                 self.feature_importances = joblib.load(os.path.join(self.model_dir, "feature_importances.pkl"))
                 log.info("Successfully loaded ML models from %s", self.model_dir)
         except Exception as e:
@@ -507,7 +515,14 @@ class MLPredictor:
     def get_models(self):
         if self.risk_model is None:
             self.load_models()
-        return self.risk_model, self.cause_model, self.latency_model, self.cause_encoder
+        return (
+            self.risk_model,
+            self.cause_model,
+            self.service_cause_model,
+            self.latency_model,
+            self.cause_encoder,
+            self.service_cause_encoder,
+        )
 
 _ml_predictor = MLPredictor()
 
@@ -731,7 +746,7 @@ async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     window_start = _safe_int(payload.get("window_start_epoch_ms"), int(time.time() * 1000))
     window_end = _safe_int(payload.get("window_end_epoch_ms"), window_start)
 
-    risk_model, cause_model, latency_model, cause_encoder = _ml_predictor.get_models()
+    risk_model, cause_model, service_cause_model, latency_model, cause_encoder, service_cause_encoder = _ml_predictor.get_models()
     if risk_model is None:
         # Fallback to fail-open
         return {
@@ -744,7 +759,9 @@ async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
             "risk_score": 0.0,
             "risk_level": "low",
             "predicted_class": "normal",
+            "root_cause_service": "unknown",
             "class_confidence": 0.0,
+            "root_cause_service_confidence": 0.0,
             "latency_forecast_ms": 0.0,
             "slo_breach": False,
             "slo_breach_risk": 0.0,
@@ -767,6 +784,15 @@ async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         cause_probs = cause_model.predict_proba(X)[0]
         class_confidence = float(np.max(cause_probs))
         predicted_class = cause_encoder.inverse_transform([cause_pred])[0]
+
+        # Service root cause (Multiclass)
+        root_cause_service = "unknown"
+        root_cause_service_confidence = 0.0
+        if service_cause_model is not None and service_cause_encoder is not None:
+            service_pred = service_cause_model.predict(X)[0]
+            service_probs = service_cause_model.predict_proba(X)[0]
+            root_cause_service_confidence = float(np.max(service_probs))
+            root_cause_service = service_cause_encoder.inverse_transform([service_pred])[0]
         
         # Latency (Regression)
         latency_forecast = float(latency_model.predict(X)[0])
@@ -781,7 +807,9 @@ async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
             "risk_score": risk_score,
             "risk_level": risk_level,
             "predicted_class": predicted_class,
+            "root_cause_service": root_cause_service,
             "class_confidence": class_confidence,
+            "root_cause_service_confidence": root_cause_service_confidence,
             "latency_forecast_ms": latency_forecast,
             "slo_breach": latency_forecast > 1000,
             "slo_breach_risk": risk_score,
@@ -802,7 +830,9 @@ async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
             "risk_score": 0.0,
             "risk_level": "low",
             "predicted_class": "normal",
+            "root_cause_service": "unknown",
             "class_confidence": 0.0,
+            "root_cause_service_confidence": 0.0,
             "latency_forecast_ms": 0.0,
             "slo_breach": False,
             "slo_breach_risk": 0.0,

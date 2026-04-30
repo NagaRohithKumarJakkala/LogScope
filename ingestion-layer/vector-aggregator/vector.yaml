@@ -78,6 +78,8 @@ transforms:
     route:
       # Hot Path: metrics, anomalous traces, ML-flagged events, security flags
       hot: '.is_anomalous == true || .is_metric == true || .is_security_flag == true'
+      # Error logs should also land in the cold path for ClickHouse + frontend explorer.
+      errors: '.severity == "ERROR" || .severity == "CRITICAL" || .severity == "FATAL" || .ml_features.is_server_error == true'
       # DLQ: events flagged as invalid during validation
       dlq: '.is_invalid == true'
       # Cold Path: everything else (raw logs, normal traces) — uses _unmatched
@@ -110,6 +112,7 @@ sinks:
     type: kafka
     inputs:
       - "route_telemetry._unmatched"
+      - "route_telemetry.errors"
     bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
     topic: "telemetry-cold"
     key_field: ".trace_id"

@@ -86,9 +86,10 @@ class TestHotColdRouting:
 
         assert len(messages) > 0, "Expected event on telemetry-cold"
 
-    def test_error_event_routes_to_hot(self):
-        """CRITICAL severity event should go to telemetry-hot."""
-        consumer = get_kafka_consumer("telemetry-hot")
+    def test_error_event_routes_to_hot_and_cold(self):
+        """CRITICAL severity event should go to both telemetry-hot and telemetry-cold."""
+        hot_consumer = get_kafka_consumer("telemetry-hot")
+        cold_consumer = get_kafka_consumer("telemetry-cold")
 
         event = make_telemetry_event(
             severity="CRITICAL",
@@ -96,17 +97,23 @@ class TestHotColdRouting:
         )
         send_events_to_vector([event])
 
-        messages = []
+        hot_messages = []
+        cold_messages = []
         start = time.time()
         while time.time() - start < 10:
-            records = consumer.poll(timeout_ms=500)
-            for tp, msgs in records.items():
-                messages.extend(msgs)
-            if messages:
+            hot_records = hot_consumer.poll(timeout_ms=500)
+            cold_records = cold_consumer.poll(timeout_ms=500)
+            for tp, msgs in hot_records.items():
+                hot_messages.extend(msgs)
+            for tp, msgs in cold_records.items():
+                cold_messages.extend(msgs)
+            if hot_messages and cold_messages:
                 break
-        consumer.close()
+        hot_consumer.close()
+        cold_consumer.close()
 
-        assert len(messages) > 0, "Expected event on telemetry-hot"
+        assert len(hot_messages) > 0, "Expected event on telemetry-hot"
+        assert len(cold_messages) > 0, "Expected event on telemetry-cold"
 
     def test_security_event_routes_to_hot(self):
         """Security-related log should be flagged and routed to hot."""

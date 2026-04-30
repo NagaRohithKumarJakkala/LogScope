@@ -16,6 +16,7 @@ import {
   Check,
   Server,
   ShieldCheck,
+  Bot,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -37,6 +38,7 @@ const navItems = [
   { href: "/metrics", icon: Activity, label: "Metrics" },
   { href: "/traces", icon: GitBranch, label: "Traces" },
   { href: "/alerts", icon: Bell, label: "Alerts" },
+  { href: "/ml-chat", icon: Bot, label: "ML Chat" },
   { href: "/health", icon: ShieldCheck, label: "Health Checkups" },
 ]
 

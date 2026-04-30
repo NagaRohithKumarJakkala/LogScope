@@ -1,4 +1,4 @@
-.PHONY: help up down restart logs build test health topics flink-build flink-deploy flink-wait clean status validate
+.PHONY: help up up-bundled-ml down restart restart-bundled-ml logs build test health topics flink-build flink-deploy flink-wait clean status validate
 
 # Use Git Bash on Windows so Unix shell syntax works in recipes
 # added for windows
@@ -26,6 +26,10 @@ build: ## Build all Docker images
 
 up: build ## Start the full ingestion pipeline (builds first)
 	docker compose up -d
+	docker compose wait redpanda vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy
+
+up-bundled-ml: build ## Start ingestion pipeline with bundled ML services
+	docker compose --profile bundled-ml up -d
 	docker compose wait redpanda redis milvus vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy ml-service
 
 down: ## Stop the full ingestion pipeline
@@ -34,6 +38,11 @@ down: ## Stop the full ingestion pipeline
 restart: ## Restart all services
 	docker compose down
 	docker compose up -d
+	docker compose wait redpanda vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy
+
+restart-bundled-ml: ## Restart all services including bundled ML services
+	docker compose down
+	docker compose --profile bundled-ml up -d
 	docker compose wait redpanda redis milvus vector-aggregator clickhouse flink-jobmanager prometheus grafana alertmanager envoy ml-service
 
 logs: ## Tail logs from all services

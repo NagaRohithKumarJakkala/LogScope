@@ -131,6 +131,11 @@ ingestion-layer/
 # 1. Copy environment config
 cp .env.example .env
 
+# 1.1 Set ML endpoint (separate ML pipeline by default)
+# same host: http://host.docker.internal:8000
+# remote host: http://<ml-server-ip>:8000
+export ML_SERVICE_URL=http://host.docker.internal:8000
+
 # 2. Build and start all services
 make build
 make up
@@ -149,6 +154,20 @@ make generate-data
 
 # 7. Run integration tests
 make test
+```
+
+### Optional: Bundled ML in same compose
+
+ML services are profile-gated. To run ML (Redis + Milvus + ml-service) in this same compose project:
+
+```bash
+make up-bundled-ml
+```
+
+To run ML as a separate entity, use:
+
+```bash
+docker compose -f ../ml-pipeline/docker-compose.yml up -d --build
 ```
 
 ## ML Ops Runbook (Redis + Shadow Eval + Drift)

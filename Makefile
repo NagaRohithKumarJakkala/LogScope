@@ -1,4 +1,4 @@
-.PHONY: help up down restart logs build test health status generate generate-demo clean flink-wait
+.PHONY: help up up-bundled-ml up-ml-pipeline down restart logs build test health status generate generate-demo clean flink-wait
 
 # Force Git Bash on Windows so Unix commands work
 ifeq ($(OS),Windows_NT)
@@ -60,6 +60,12 @@ up: build ## Start the complete IDOP platform (edge + ingestion + portal)
 	@echo ""
 	@echo " Run 'make generate' to send test data through the pipeline"
 	@echo "═══════════════════════════════════════════════════════════"
+
+up-bundled-ml: build ## Start full platform including bundled ML services
+	docker compose --profile bundled-ml up -d
+
+up-ml-pipeline: ## Start standalone ML pipeline entity
+	docker compose -f ml-pipeline/docker-compose.yml up -d --build
 
 up-demo: build ## Start platform with OTel demo traffic generator
 	docker compose --profile demo up -d

@@ -60,7 +60,7 @@
 ## Repository Structure
 
 ```
-├── docker-compose.yml          # ROOT - Unified compose: edge + ingestion + ML + portal
+├── docker-compose.yml          # ROOT - Unified compose: edge + ingestion + portal (+ optional bundled ML profile)
 ├── Makefile                    # ROOT - Single entry point for the full platform
 ├── INTEGRATION_GUIDE.md        # How classmates integrate the sidecar edge agent
 ├── SRS.tex                     # Software Requirements Specification
@@ -76,7 +76,7 @@
 │   ├── legacy-server/          # Mock legacy JSON API
 │   └── ...
 │
-├── ingestion-layer/            # Ingestion, Stream Processing & ML
+├── ingestion-layer/            # Ingestion and Stream Processing
 │   ├── envoy/                  # L4/L7 load balancer (Envoy)
 │   ├── vector-aggregator/      # Stateless aggregation tier + VRL transforms
 │   │   └── vrl/                # VRL scripts: validation, feature extraction, sampling
@@ -85,16 +85,20 @@
 │   │   └── schemas/            # 9 SQL migration scripts (001–009)
 │   ├── flink/                  # Hot path stream processing (Java 17)
 │   │   └── src/.../jobs/       # HotPathJob + LogMLEnrichmentJob
-│   ├── ml-service/             # ML inference + training (FastAPI / Python)
-│   │   ├── app.py              # FastAPI: /enrich-log, /predict, /health, /model-info
-│   │   ├── train.py            # LightGBM training pipeline (3 models)
-│   │   ├── drain.py            # Streaming Drain log template miner
-│   │   ├── milvus_store.py     # Milvus vector sink for embeddings
-│   │   ├── feature_store.py    # Redis-backed rolling feature store
-│   │   └── drift_monitor.py    # Evidently AI drift detection
 │   ├── monitoring/             # Prometheus, Grafana, Alertmanager
 │   ├── tests/                  # Integration tests (pytest)
 │   └── Makefile                # Ingestion-layer-only build/test targets
+│
+├── ml-pipeline/                # Standalone ML pipeline entity
+│   ├── docker-compose.yml      # ML-only stack (ml-service + milvus + redis)
+│   ├── README.md               # ML deployment and connectivity guide
+│   └── ml-service/             # ML inference + training (FastAPI / Python)
+│       ├── app.py              # FastAPI: /enrich-log, /predict, /health, /model-info
+│       ├── train.py            # LightGBM training pipeline (3 models)
+│       ├── drain.py            # Streaming Drain log template miner
+│       ├── milvus_store.py     # Milvus vector sink for embeddings
+│       ├── feature_store.py    # Redis-backed rolling feature store
+│       └── drift_monitor.py    # Evidently AI drift detection
 │
 ├── Prototype_Frontend/         # Next.js 16 Observability Frontend (port 4000)
 │   ├── app/                    # App Router pages (logs, dashboard, alerts, metrics, traces)
@@ -135,7 +139,7 @@
 - Node.js 20+ & pnpm (for `Prototype_Frontend` only)
 - GNU Make
 
-### Run the full platform (recommended)
+### Run the full platform (collector + ingestion + frontend)
 
 ```bash
 # From the repository root
@@ -145,10 +149,37 @@ make generate        # Send 500 synthetic OTLP events through the pipeline
 make generate-demo   # Send 500 000 multi-tenant events (5 tenants)
 ```
 
+### Run ML as a separate entity (recommended split architecture)
+
+```bash
+# 1) Start standalone ML pipeline
+docker compose -f ml-pipeline/docker-compose.yml up -d --build
+
+# 2) Point ingestion/flink ML calls to ML endpoint
+export ML_SERVICE_URL=http://host.docker.internal:8000
+
+# 3) Start collector + ingestion + frontend stack (without bundled ML)
+make up
+```
+
+For ML on a different server, set:
+
+```bash
+export ML_SERVICE_URL=http://<ml-server-ip>:8000
+```
+
+Standalone ML docs are in `ml-pipeline/README.md`.
+
 ### Run with OTel demo traffic generator
 
 ```bash
 make up-demo         # Starts all services + the OTel telemetrygen sidecar
+```
+
+### Optional: run bundled ML in the same compose project
+
+```bash
+docker compose --profile bundled-ml up -d
 ```
 
 ### Train ML models

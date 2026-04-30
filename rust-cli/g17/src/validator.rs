@@ -140,10 +140,6 @@ fn validate_sink_delivery_mode(i: usize, sink: &Sink) -> Result<()> {
     match mode {
         SinkDeliveryMode::Local => Ok(()),
         SinkDeliveryMode::Internet => {
-            if !sink.endpoint.starts_with("https://") {
-                bail!("Sink {} is marked as internet delivery but endpoint is not HTTPS", i);
-            }
-
             let tls_enabled = sink
                 .tls
                 .as_ref()
@@ -152,6 +148,38 @@ fn validate_sink_delivery_mode(i: usize, sink: &Sink) -> Result<()> {
 
             if !tls_enabled {
                 bail!("Sink {} is marked as internet delivery but TLS is disabled", i);
+            }
+
+            let protocol = sink.protocol.as_deref().unwrap_or("http");
+
+            match protocol {
+                "http" | "loki" => {
+                    if !sink.endpoint.starts_with("https://") {
+                        bail!(
+                            "Sink {} uses {} internet delivery but endpoint is not HTTPS",
+                            i,
+                            protocol
+                        );
+                    }
+                }
+                "socket" => {
+                    let has_scheme = sink.endpoint.contains("://");
+                    let has_host_port = sink.endpoint.contains(':');
+
+                    if has_scheme || !has_host_port {
+                        bail!(
+                            "Sink {} uses socket internet delivery but endpoint must be host:port (example: 192.168.36.111:15005)",
+                            i
+                        );
+                    }
+                }
+                "console" => {
+                    bail!(
+                        "Sink {} uses console protocol which does not support internet delivery",
+                        i
+                    );
+                }
+                _ => {}
             }
 
             Ok(())

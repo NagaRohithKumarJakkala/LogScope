@@ -59,10 +59,7 @@ nul
 *.tar.gz
 *.zip
 
-rust-cli/g17/target/
-rust-cli/g17/test-demo/
-rust-cli/g17/demo-test/
-rust-cli/g17/buffers/
+log-collector/test-demo/
 access.log
 !vector-pipeline/configs.d/legacy.toml
 

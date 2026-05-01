@@ -1,4 +1,28 @@
-.PHONY: help up up-bundled-ml up-ml-pipeline down restart logs build test health status generate generate-demo clean flink-wait
+.PHONY: help up up-bundled-ml up-demo down restart logs build test health status generate generate-demo clean flink-wait logs-edge logs-agg logs-portal
+
+#
+#  ══════════════════════════════════════════════════════════════════════════════
+#  IDOP - Makefile for Complete Platform Orchestration
+#  Intelligence-Driven Observability Platform
+#  ══════════════════════════════════════════════════════════════════════════════
+#
+#  This Makefile orchestrates the full IDOP ecosystem:
+#    • Vector Pipeline (Edge Agent) - Telemetry normalization & PII masking
+#    • Ingestion Layer - Aggregation, routing, stream processing (Flink)
+#    • ML Pipeline - Embeddings, anomaly detection, vector DB (Milvus)
+#    • Frontend - Developer portal for observability
+#
+#  Docker Compose Structure:
+#    Root docker-compose.yml includes:
+#      - vector-pipeline/docker-compose.yml
+#      - ingestion-layer/docker-compose.yml
+#      - ml-pipeline/docker-compose.yml
+#      - frontend/docker-compose.yml
+#
+#  All services run on shared network (idop-net) with unified volumes
+#
+# ══════════════════════════════════════════════════════════════════════════════
+#
 
 # Force Git Bash on Windows so Unix commands work
 ifeq ($(OS),Windows_NT)
@@ -22,7 +46,7 @@ help: ## Show this help
 build: ## Build all Docker images
 	docker compose build
 
-up: build ## Start the complete IDOP platform (edge + ingestion + portal)
+up: build ## Start the complete IDOP platform (edge + ingestion + ML + frontend)
 	docker compose up -d
 	@echo "Waiting for services to stabilize..."
 	@ping -n 11 127.0.0.1 > /dev/null 2>&1 || sleep 10
@@ -63,9 +87,7 @@ up: build ## Start the complete IDOP platform (edge + ingestion + portal)
 
 up-bundled-ml: build ## Start full platform including bundled ML services
 	docker compose --profile bundled-ml up -d
-
-up-ml-pipeline: ## Start standalone ML pipeline entity
-	docker compose -f ml-pipeline/docker-compose.yml up -d --build
+	@$(MAKE) health || true
 
 up-demo: build ## Start platform with OTel demo traffic generator
 	docker compose --profile demo up -d

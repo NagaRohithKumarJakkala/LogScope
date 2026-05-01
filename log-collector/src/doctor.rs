@@ -1,4 +1,5 @@
 use anyhow::Result;
+use crate::config::{Config, MongoDbMode, Source};
 use std::process::Command;
 use std::path::Path;
 use std::fs;
@@ -65,6 +66,8 @@ fn check_config() {
             if has_placeholder_sink {
                 println!("  Hint: replace otel-collector endpoint or remove sink for local console-only testing.");
             }
+
+            check_mongodb_sources(&cfg);
         }
         Err(e) => {
             print_check("Config load", false);
@@ -141,6 +144,113 @@ fn check_recent_vector_errors() {
         }
     } else {
         print_check("Vector recent logs look healthy", false);
+    }
+}
+
+fn shell_single_quote(value: &str) -> String {
+    value.replace('\'', "'\\\"'\\\"'")
+}
+
+fn check_mongodb_sources(cfg: &Config) {
+    let mut found = false;
+
+    for source in &cfg.sources {
+        let Source::MongoDb {
+            mode,
+            path,
+            local_path,
+            container_name,
+            ssh_host,
+            ssh_port,
+            ssh_user,
+            ssh_key_path,
+            remote_log_path,
+            ..
+        } = source
+        else {
+            continue;
+        };
+
+        found = true;
+        let selected_mode = mode.clone().unwrap_or(MongoDbMode::LocalFile);
+
+        match selected_mode {
+            MongoDbMode::LocalFile => {
+                let resolved = local_path
+                    .as_deref()
+                    .or(path.as_deref())
+                    .unwrap_or("/var/log/mongo/mongo.log");
+                let exists = Path::new(resolved).exists();
+                let readable = fs::File::open(resolved).is_ok();
+                print_check(&format!("MongoDB local log exists ({})", resolved), exists);
+                print_check(&format!("MongoDB local log readable ({})", resolved), readable);
+            }
+            MongoDbMode::DockerContainer => {
+                let cname = container_name.as_deref().unwrap_or("mongodb");
+                let output = Command::new("docker")
+                    .args(["ps", "--format", "{{.Names}}"])
+                    .output();
+
+                let running = output
+                    .ok()
+                    .map(|out| {
+                        String::from_utf8_lossy(&out.stdout)
+                            .lines()
+                            .any(|line| line.trim() == cname)
+                    })
+                    .unwrap_or(false);
+
+                print_check(&format!("MongoDB container running ({})", cname), running);
+            }
+            MongoDbMode::RemoteSsh => {
+                let host = ssh_host.as_deref().unwrap_or("");
+                let user = ssh_user.as_deref().unwrap_or("");
+                let port = ssh_port.unwrap_or(22);
+                let remote_path = remote_log_path
+                    .as_deref()
+                    .unwrap_or("/var/log/mongo/mongo.log");
+
+                if host.is_empty() || user.is_empty() {
+                    print_check("MongoDB remote SSH target configured", false);
+                    continue;
+                }
+
+                let mut cmd = format!(
+                    "ssh -o BatchMode=yes -o ConnectTimeout=5 -p {} ",
+                    port
+                );
+                if let Some(key_path) = ssh_key_path {
+                    if !key_path.trim().is_empty() {
+                        cmd.push_str(&format!("-i '{}' ", shell_single_quote(key_path)));
+                    }
+                }
+                cmd.push_str(&format!(
+                    "{}@{} 'test -r {}'",
+                    shell_single_quote(user),
+                    shell_single_quote(host),
+                    shell_single_quote(remote_path)
+                ));
+
+                let ok = Command::new("sh")
+                    .arg("-lc")
+                    .arg(cmd)
+                    .status()
+                    .map(|status| status.success())
+                    .unwrap_or(false);
+
+                print_check(
+                    &format!(
+                        "MongoDB remote log readable ({}@{}:{})",
+                        user, host, remote_path
+                    ),
+                    ok,
+                );
+            }
+        }
+    }
+
+    if !found {
+        println!("- MongoDB source not configured (skip MongoDB-specific checks)");
     }
 }
 

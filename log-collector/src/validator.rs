@@ -1,4 +1,4 @@
-use crate::config::{Config, Sink, SinkDeliveryMode, Source};
+use crate::config::{Config, MongoDbMode, Sink, SinkDeliveryMode, Source};
 use anyhow::{Result, bail};
 use std::collections::HashSet;
 
@@ -25,12 +25,81 @@ fn validate_sources(cfg: &Config) -> Result<()> {
 
     let mut singleton_sources = HashSet::new();
     for source in &cfg.sources {
+        validate_mongodb_source(source)?;
+
         let key = source_key(source);
         if !singleton_sources.insert(key) {
             bail!(
                 "Duplicate source type '{}' found in g17.yaml. Please keep only one entry for this source type.",
                 key
             );
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_mongodb_source(source: &Source) -> Result<()> {
+    let Source::MongoDb {
+        mode,
+        path,
+        local_path,
+        container_name,
+        ssh_host,
+        ssh_port,
+        ssh_user,
+        remote_log_path,
+        ..
+    } = source
+    else {
+        return Ok(());
+    };
+
+    let selected_mode = mode.clone().unwrap_or(MongoDbMode::LocalFile);
+
+    match selected_mode {
+        MongoDbMode::LocalFile => {
+            let resolved = local_path
+                .as_ref()
+                .or(path.as_ref())
+                .map(|v| v.trim())
+                .unwrap_or("");
+
+            if resolved.is_empty() {
+                bail!("MongoDB local_file mode requires a non-empty local path");
+            }
+
+            if !resolved.starts_with('/') {
+                bail!("MongoDB local_file path must be an absolute Linux path: {}", resolved);
+            }
+        }
+        MongoDbMode::DockerContainer => {
+            let cname = container_name.as_ref().map(|v| v.trim()).unwrap_or("");
+            if cname.is_empty() {
+                bail!("MongoDB docker_container mode requires container_name");
+            }
+        }
+        MongoDbMode::RemoteSsh => {
+            let host = ssh_host.as_ref().map(|v| v.trim()).unwrap_or("");
+            let user = ssh_user.as_ref().map(|v| v.trim()).unwrap_or("");
+            let rpath = remote_log_path.as_ref().map(|v| v.trim()).unwrap_or("");
+            let port = ssh_port.unwrap_or(22);
+
+            if host.is_empty() {
+                bail!("MongoDB remote_ssh mode requires ssh_host");
+            }
+
+            if user.is_empty() {
+                bail!("MongoDB remote_ssh mode requires ssh_user");
+            }
+
+            if rpath.is_empty() {
+                bail!("MongoDB remote_ssh mode requires remote_log_path");
+            }
+
+            if port == 0 {
+                bail!("MongoDB remote_ssh mode requires a valid ssh_port");
+            }
         }
     }
 

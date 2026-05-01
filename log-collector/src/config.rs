@@ -84,7 +84,24 @@ pub enum Source {
     },
     #[serde(rename = "mongodb")]
     MongoDb { 
+        #[serde(default)]
+        mode: Option<MongoDbMode>,
+        #[serde(default)]
         path: Option<String>,
+        #[serde(default)]
+        local_path: Option<String>,
+        #[serde(default)]
+        container_name: Option<String>,
+        #[serde(default)]
+        ssh_host: Option<String>,
+        #[serde(default)]
+        ssh_port: Option<u16>,
+        #[serde(default)]
+        ssh_user: Option<String>,
+        #[serde(default)]
+        ssh_key_path: Option<String>,
+        #[serde(default)]
+        remote_log_path: Option<String>,
         #[serde(default)]
         service_name: Option<String>,
     },
@@ -142,6 +159,14 @@ pub struct KafkaAuth {
 pub struct ElasticsearchAuth {
     pub username: Option<String>,
     pub password: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MongoDbMode {
+    LocalFile,
+    DockerContainer,
+    RemoteSsh,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -293,7 +318,15 @@ pub fn add_source(path: &str, source_type: &str) -> anyhow::Result<()> {
                 .any(|s| matches!(s, Source::MongoDb { .. }))
             {
                 cfg.sources.push(Source::MongoDb {
-                    path: Some("/var/log/mongodb/mongod.log".into()),
+                    mode: Some(MongoDbMode::LocalFile),
+                    path: Some("/var/log/mongo/mongo.log".into()),
+                    local_path: Some("/var/log/mongo/mongo.log".into()),
+                    container_name: None,
+                    ssh_host: None,
+                    ssh_port: None,
+                    ssh_user: None,
+                    ssh_key_path: None,
+                    remote_log_path: None,
                     service_name: None,
                 });
                 println!("Added mongodb source");
@@ -527,7 +560,15 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         {
             if ask("Detected MongoDB process. Add mongodb source?") {
                 cfg.sources.push(Source::MongoDb {
-                    path: Some("/var/log/mongodb/mongod.log".into()),
+                    mode: Some(MongoDbMode::LocalFile),
+                    path: Some("/var/log/mongo/mongo.log".into()),
+                    local_path: Some("/var/log/mongo/mongo.log".into()),
+                    container_name: None,
+                    ssh_host: None,
+                    ssh_port: None,
+                    ssh_user: None,
+                    ssh_key_path: None,
+                    remote_log_path: None,
                     service_name: None,
                 });
                 println!("Added mongodb source");
@@ -631,8 +672,16 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
             {
                 if ask(&format!("Found MongoDB container '{}'. Add source?", c)) {
                     cfg.sources.push(Source::MongoDb {
-                        path: Some("/var/log/mongodb/mongod.log".into()),
-                    service_name: None,
+                        mode: Some(MongoDbMode::DockerContainer),
+                        path: None,
+                        local_path: None,
+                        container_name: Some(c.clone()),
+                        ssh_host: None,
+                        ssh_port: None,
+                        ssh_user: None,
+                        ssh_key_path: None,
+                        remote_log_path: None,
+                        service_name: Some("mongodb".into()),
                     });
                     println!("Added mongodb (docker) source");
                 }
@@ -686,7 +735,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         }
     }
 
-    if Path::new("/var/log/mongodb").exists()
+    if (Path::new("/var/log/mongodb").exists() || Path::new("/var/log/mongo").exists())
         && !cfg
             .sources
             .iter()
@@ -694,8 +743,16 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
     {
         if ask("Found mongodb logs in filesystem. Add source?") {
             cfg.sources.push(Source::MongoDb {
-                path: Some("/var/log/mongodb/mongod.log".into()),
-                    service_name: None,
+                mode: Some(MongoDbMode::LocalFile),
+                path: Some("/var/log/mongo/mongo.log".into()),
+                local_path: Some("/var/log/mongo/mongo.log".into()),
+                container_name: None,
+                ssh_host: None,
+                ssh_port: None,
+                ssh_user: None,
+                ssh_key_path: None,
+                remote_log_path: None,
+                service_name: None,
             });
             println!("Added mongodb (filesystem) source");
         }

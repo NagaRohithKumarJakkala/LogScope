@@ -15,6 +15,8 @@ services:
     ports:
       - "${ENVOY_LISTEN_PORT:-15001}:10000"          # gRPC/HTTP2 ingress
       - "${ENVOY_ADMIN_PORT:-15002}:9901"             # Admin API (dev only)
+    volumes:
+      - ./certs:/etc/envoy/certs                      # Mount TLS/mTLS certificates (RW for cert generation)
     depends_on:
       vector-aggregator:
         condition: service_healthy                   # FIX: was bare list — wait for Vector healthy

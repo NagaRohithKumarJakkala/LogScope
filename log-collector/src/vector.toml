@@ -524,9 +524,18 @@ if match(body_str, r'(?i)(device_id|device|uuid)') {
 [sinks.http_0]
 type = "http"
 inputs = ["t2_masking"]
-uri = "http://host.docker.internal:15005"
+# Change to your internet-accessible Envoy endpoint (e.g., "https://your-server-ip:443")
+uri = "https://your-server-ip:443"
 method = "post"
 encoding.codec = "json"
+
+# TLS/mTLS configuration for internet transmission
+[sinks.http_0.tls]
+enabled = true
+verify_certificate = true                            # Verify server certificate
+ca_file = "/etc/vector/certs/ca.crt"                # CA certificate to verify Envoy
+crt_file = "/etc/vector/certs/client.crt"           # Client certificate for mTLS
+key_file = "/etc/vector/certs/client.key"           # Client key for mTLS
 
 [sinks.http_0.buffer]
 type = "disk"

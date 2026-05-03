@@ -37,7 +37,7 @@ services:
     # the above tells Vector to load: vector.toml and configs.d/legacy.toml
     
     environment:
-      - UPSTREAM_ADDRESS=${UPSTREAM_ADDRESS:-dummy-lb:9000}
+      - UPSTREAM_ADDRESS=${UPSTREAM_ADDRESS:-idop-vector-aggregator:9000}
       - TENANT_ID=${TENANT_ID:-default}
       - VECTOR_LOG=${VECTOR_LOG:-info}
       - LEGACY_SERVER_HOST_PORT=${LEGACY_SERVER_HOST_PORT:-8084}
@@ -49,6 +49,9 @@ services:
         limits:
           cpus: "2.0"
           memory: 512M
+    networks:
+      - default
+      - ingestion-net
     restart: unless-stopped
 
   # -------------------------------------------
@@ -99,3 +102,8 @@ services:
       - vector
     profiles:
       - demo
+
+networks:
+  ingestion-net:
+    external: true
+    name: ingestion-layer_ingestion-net

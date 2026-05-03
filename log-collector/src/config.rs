@@ -476,7 +476,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
         .iter()
         .any(|s| matches!(s, Source::Syslog { .. }));
     if !has_syslog {
-        let syslog_port = find_first_free_port(5140, &used_ports);
+        let syslog_port = find_first_free_port(15140, &used_ports);
         if ask(&format!("Add Syslog receiver on port {}?", syslog_port)) {
             cfg.sources.push(Source::Syslog { port: syslog_port, service_name: None });
             println!("Added syslog source");

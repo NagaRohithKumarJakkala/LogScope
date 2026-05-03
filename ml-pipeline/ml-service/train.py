@@ -662,10 +662,10 @@ if __name__ == "__main__":
     )
     parser = argparse.ArgumentParser(description="IDOP ML training pipeline")
     parser.add_argument("--model-dir", default="/models")
-    # parser.add_argument("--clickhouse-url", default="http://localhost:8123",
-    #                     help="ClickHouse HTTP URL, e.g. http://localhost:8123")
-    parser.add_argument("--clickhouse-url", default="http://clickhouse:8123",   
-                        help="ClickHouse HTTP URL, e.g. http://clickhouse:8123")
+    # parser.add_argument("--clickhouse-url", default="http://localhost:15011",
+    #                     help="ClickHouse HTTP URL, e.g. http://localhost:15011")
+    parser.add_argument("--clickhouse-url", default="http://clickhouse:15011",   
+                        help="ClickHouse HTTP URL, e.g. http://clickhouse:15011")
 
     parser.add_argument("--user", default="default")
     parser.add_argument("--password", default="changeme")

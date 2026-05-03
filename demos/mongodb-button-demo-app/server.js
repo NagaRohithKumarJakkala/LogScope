@@ -3,7 +3,7 @@ import { MongoClient } from "mongodb";
 
 const app = express();
 const PORT = process.env.PORT || 3002;
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb://mongo:27017/mongo_demo";
+const MONGODB_URI = process.env.MONGODB_URI || "mongodb://mongo:27018/mongo_demo";
 const MONGODB_DB = process.env.MONGODB_DB || "mongo_demo";
 
 let mongoClient = null;

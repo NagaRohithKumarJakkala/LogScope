@@ -344,7 +344,7 @@ pub fn run() -> Result<()> {
                 ("http", Some(SinkDeliveryMode::Internet)) => "https://your-public-domain-or-ip".into(),
                 ("http", _) => "http://host.docker.internal:15005".into(),
                 ("loki", _) => "http://localhost:3100".into(),
-                ("socket", _) => "127.0.0.1:9000".into(),
+                ("socket", _) => "127.0.0.1:15017".into(),
                 ("console", _) => "stdout".into(),
                 _ => String::new(),
             })

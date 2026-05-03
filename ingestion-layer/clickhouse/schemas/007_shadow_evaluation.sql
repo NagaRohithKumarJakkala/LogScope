@@ -69,15 +69,29 @@ SELECT
     eval_minute,
     tenant_id,
     service_name,
-    sum(tp) AS tp,
-    sum(fp) AS fp,
-    sum(fn) AS fn,
-    sum(tn) AS tn,
-    sum(predicted_positive) AS predicted_positive,
-    sum(actual_positive) AS actual_positive,
-    sum(total_events) AS total_events,
-    if(sum(tp) + sum(fp) > 0, sum(tp) / (sum(tp) + sum(fp)), 0.0) AS precision,
-    if(sum(tp) + sum(fn) > 0, sum(tp) / (sum(tp) + sum(fn)), 0.0) AS recall,
-    if(sum(total_events) > 0, (sum(tp) + sum(tn)) / sum(total_events), 0.0) AS accuracy
-FROM telemetry.ml_shadow_eval_events
-GROUP BY eval_minute, tenant_id, service_name;
+    tp,
+    fp,
+    fn,
+    tn,
+    predicted_positive,
+    actual_positive,
+    total_events,
+    if(tp + fp > 0, tp / (tp + fp), 0.0) AS precision,
+    if(tp + fn > 0, tp / (tp + fn), 0.0) AS recall,
+    if(total_events > 0, (tp + tn) / total_events, 0.0) AS accuracy
+FROM
+(
+    SELECT
+        eval_minute,
+        tenant_id,
+        service_name,
+        sum(tp) AS tp,
+        sum(fp) AS fp,
+        sum(fn) AS fn,
+        sum(tn) AS tn,
+        sum(predicted_positive) AS predicted_positive,
+        sum(actual_positive) AS actual_positive,
+        sum(total_events) AS total_events
+    FROM telemetry.ml_shadow_eval_events
+    GROUP BY eval_minute, tenant_id, service_name
+);

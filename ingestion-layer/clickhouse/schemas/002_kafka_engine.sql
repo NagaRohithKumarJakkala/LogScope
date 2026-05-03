@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS telemetry_staging.kafka_telemetry_cold
 )
 ENGINE = Kafka
 SETTINGS
-    kafka_broker_list = 'redpanda:9092',
+    kafka_broker_list = 'redpanda:15006',
     kafka_topic_list = 'telemetry-cold',
     kafka_group_name = 'clickhouse-cold-consumer',
     kafka_format = 'JSONEachRow',

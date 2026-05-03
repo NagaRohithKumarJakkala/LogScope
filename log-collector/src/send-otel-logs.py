@@ -80,7 +80,7 @@ def main() -> int:
 
     print("\nFinished sending OTEL test logs.")
     print("\nView results:")
-    print("  - Dashboard: http://localhost:3000")
+    print("  - Dashboard: http://localhost:15015")
     print("  - Vector logs: docker compose logs -f vector | grep pii_masked")
 
     return 0

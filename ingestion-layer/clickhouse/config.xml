@@ -5,6 +5,9 @@
         <console>1</console>
     </logger>
 
+    <http_port>15011</http_port>
+    <tcp_port>15012</tcp_port>
+
     <!-- Kafka (Redpanda) integration settings -->
     <kafka>
         <!-- broker is set in the Kafka Engine table definition (kafka_broker_list) -->

@@ -61,7 +61,7 @@ MILVUS_PORT = int(os.getenv("MILVUS_PORT", "19530"))
 MILVUS_COLLECTION = os.getenv("MILVUS_COLLECTION", "telemetry_log_vectors")
 CLICKHOUSE_ENABLED = os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true"
 CLICKHOUSE_HOST = os.getenv("CLICKHOUSE_HOST", "clickhouse")
-CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
+CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "15011"))
 CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
 CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "changeme")
 CLICKHOUSE_DATABASE = os.getenv("CLICKHOUSE_DATABASE", "telemetry")

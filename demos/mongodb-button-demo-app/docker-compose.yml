@@ -7,7 +7,7 @@ services:
     ports:
       - "3002:3002"
     environment:
-      - MONGODB_URI=mongodb://mongo:27017/mongo_demo
+      - MONGODB_URI=mongodb://mongo:27018/mongo_demo
       - MONGODB_DB=mongo_demo
       - PORT=3002
     depends_on:
@@ -20,8 +20,9 @@ services:
     image: mongo:7
     container_name: mongodb-button-demo-mongo
     restart: unless-stopped
+    command: ["mongod", "--port", "27018"]
     ports:
-      - "27018:27017"
+      - "27018:27018"
     environment:
       MONGO_INITDB_DATABASE: mongo_demo
     volumes:

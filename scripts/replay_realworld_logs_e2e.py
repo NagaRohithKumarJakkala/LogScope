@@ -47,8 +47,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--clickhouse-url",
-        default="http://localhost:8123",
-        help="ClickHouse HTTP URL (default: http://localhost:8123)",
+        default="http://localhost:15011",
+        help="ClickHouse HTTP URL (default: http://localhost:15011)",
     )
     parser.add_argument(
         "--clickhouse-user",

@@ -70,7 +70,7 @@ def check_health(name, url, timeout=5):
 def check_redpanda_topics():
     try:
         from kafka import KafkaConsumer
-        consumer = KafkaConsumer(bootstrap_servers="localhost:19092")
+        consumer = KafkaConsumer(bootstrap_servers="localhost:15006")
         topics = consumer.topics()
         consumer.close()
         expected = {"telemetry-hot", "telemetry-cold", "telemetry-dlq",
@@ -83,9 +83,9 @@ def check_redpanda_topics():
         return len(missing) == 0, detail
     except ImportError:
         # Fallback: use rpk via Redpanda admin API
-        r = requests.get("http://localhost:18081/subjects", timeout=5)
+        r = requests.get("http://localhost:15008/subjects", timeout=5)
         # Try pandaproxy list topics
-        r2 = requests.get("http://localhost:18082/topics", timeout=5)
+        r2 = requests.get("http://localhost:15007/topics", timeout=5)
         if r2.ok:
             topics = r2.json()
             topic_names = set(topics) if isinstance(topics, list) else set()
@@ -132,7 +132,7 @@ def check_vector_ingestion():
     success = 0
     for ev in test_events:
         try:
-            r = requests.post("http://localhost:8687", json=ev, timeout=10)
+            r = requests.post("http://localhost:15005", json=ev, timeout=10)
             if r.status_code < 300:
                 success += 1
         except Exception:
@@ -147,7 +147,7 @@ def check_vector_ingestion():
 def check_clickhouse_cold():
     time.sleep(3)  # Wait for data to propagate
     q = "SELECT count() as cnt FROM telemetry.logs"
-    r = requests.get("http://localhost:8123",
+    r = requests.get("http://localhost:15011",
                      params={"query": q, "default_format": "JSON",
                              "user": "default", "password": "changeme"}, timeout=10)
     if not r.ok:
@@ -159,7 +159,7 @@ def check_clickhouse_cold():
 
 def check_clickhouse_tables():
     q = "SELECT name FROM system.tables WHERE database = 'telemetry' ORDER BY name"
-    r = requests.get("http://localhost:8123",
+    r = requests.get("http://localhost:15011",
                      params={"query": q, "default_format": "JSON",
                              "user": "default", "password": "changeme"}, timeout=10)
     if not r.ok:
@@ -176,7 +176,7 @@ def check_clickhouse_tables():
 
 def check_clickhouse_logs_table():
     q = "SELECT count() as cnt FROM telemetry.logs"
-    r = requests.get("http://localhost:8123",
+    r = requests.get("http://localhost:15011",
                      params={"query": q, "default_format": "JSON",
                              "user": "default", "password": "changeme"}, timeout=10)
     if not r.ok:
@@ -363,7 +363,7 @@ def check_redpanda_cold_data():
         # Create consumer group
         cg = f"e2e-test-{uuid.uuid4().hex[:8]}"
         create = requests.post(
-            f"http://localhost:18082/consumers/{cg}",
+            f"http://localhost:15007/consumers/{cg}",
             json={"name": "e2e-inst", "format": "json", "auto.offset.reset": "earliest"},
             headers={"Content-Type": "application/vnd.kafka.v2+json"},
             timeout=5,
@@ -399,7 +399,7 @@ def check_redpanda_cold_data():
 # 10. FLINK JOB STATUS
 # ═══════════════════════════════════════════════════════════
 def check_flink_jobs():
-    r = requests.get("http://localhost:8081/jobs/overview", timeout=10)
+    r = requests.get("http://localhost:15013/jobs/overview", timeout=10)
     if not r.ok:
         return False, f"HTTP {r.status_code}"
     data = r.json()
@@ -419,7 +419,7 @@ def check_flink_jobs():
 # ═══════════════════════════════════════════════════════════
 def check_clickhouse_predictions():
     q = "SELECT count() as cnt FROM telemetry.ml_predictions"
-    r = requests.get("http://localhost:8123",
+        r = requests.get("http://localhost:15011",
                      params={"query": q, "default_format": "JSON",
                              "user": "default", "password": "changeme"}, timeout=10)
     if not r.ok:
@@ -468,15 +468,15 @@ if __name__ == "__main__":
 
     section("1. SERVICE HEALTH CHECKS")
     test("Vector Edge Agent (8688)", check_health("edge", "http://localhost:8688/health"))
-    test("Vector Aggregator (8686)", check_health("agg", "http://localhost:8686/health"))
-    test("Envoy LB (9901)", check_health("envoy", "http://localhost:9901/ready"))
-    test("Redpanda Broker (9644)", check_health("rp", "http://localhost:9644/v1/cluster/health_overview"))
-    test("ClickHouse (8123)", check_health("ch", "http://localhost:8123/ping"))
+    test("Vector Aggregator (15003)", check_health("agg", "http://localhost:15003/health"))
+    test("Envoy LB (15002)", check_health("envoy", "http://localhost:15002/ready"))
+    test("Redpanda Broker (15009)", check_health("rp", "http://localhost:15009/v1/cluster/health_overview"))
+    test("ClickHouse (15011)", check_health("ch", "http://localhost:15011/ping"))
     test("Milvus (9091)", check_health("milvus", "http://localhost:9091/healthz"))
     test("ML Service (8000)", check_health("ml", "http://localhost:8000/health"))
-    test("Flink JobManager (8081)", check_health("flink", "http://localhost:8081/overview"))
-    test("Prometheus (9090)", check_health("prom", "http://localhost:9090/-/healthy"))
-    test("Grafana (3000)", check_health("grafana", "http://localhost:3000/api/health"))
+    test("Flink JobManager (15013)", check_health("flink", "http://localhost:15013/overview"))
+    test("Prometheus (15014)", check_health("prom", "http://localhost:15014/-/healthy"))
+    test("Grafana (15015)", check_health("grafana", "http://localhost:15015/api/health"))
     test("Portal (7000)", check_health("portal", "http://localhost:7000/health"))
 
     section("2. REDPANDA TOPICS")

@@ -10,7 +10,7 @@ data_dir: /var/lib/vector
 
 api:
   enabled: true
-  address: "0.0.0.0:8686"
+  address: "0.0.0.0:15003"
 
 # ─── Health Endpoint ────────────────────────────────────────
 sources:
@@ -18,7 +18,7 @@ sources:
   otlp_grpc:
     type: opentelemetry
     grpc:
-      address: "0.0.0.0:4317"
+      address: "0.0.0.0:15004"
     http:
       address: "0.0.0.0:4318"
     acknowledgements:
@@ -27,7 +27,7 @@ sources:
   # HTTP JSON receiver (fallback for structured JSON payloads)
   http_json:
     type: http_server
-    address: "0.0.0.0:8687"
+    address: "0.0.0.0:15005"
     encoding: json
     acknowledgements:
       enabled: false
@@ -89,7 +89,7 @@ sinks:
     type: kafka
     inputs:
       - "route_telemetry.hot"
-    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
+    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:15006}"
     topic: "telemetry-hot"
     key_field: ".trace_id"
     encoding:
@@ -112,7 +112,7 @@ sinks:
     inputs:
       - "route_telemetry.hot"
       - "route_telemetry._unmatched"
-    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
+    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:15006}"
     topic: "telemetry-cold"
     key_field: ".trace_id"
     encoding:
@@ -134,7 +134,7 @@ sinks:
     type: kafka
     inputs:
       - "route_telemetry.dlq"
-    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:9092}"
+    bootstrap_servers: "${REDPANDA_BROKER:-redpanda:15006}"
     topic: "telemetry-dlq"
     encoding:
       codec: json

@@ -10,7 +10,7 @@ impl SourcePlugin for SyslogPlugin {
     }
 
     fn prompt(&self) -> Result<Source> {
-        let port = prompt_u16("Syslog port (devices/services send syslog here)", 5140)?;
+        let port = prompt_u16("Syslog port (devices/services send syslog here)", 15140)?;
         let service_name = prompt_optional_string("Service name (optional)", None)?;
 
         Ok(Source::Syslog { port, service_name })

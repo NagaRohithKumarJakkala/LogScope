@@ -9,13 +9,13 @@ COPY envoy.yaml /etc/envoy/envoy.yaml
 RUN envoy --mode validate -c /etc/envoy/envoy.yaml
 
 # Ingestion listener + admin API
-EXPOSE 10000 9901
+EXPOSE 15001 15002
 
 # Run as non-root (Envoy's base image provides uid 101)
 USER envoy
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-    CMD curl -sf http://127.0.0.1:9901/ready || exit 1
+    CMD curl -sf http://127.0.0.1:15002/ready || exit 1
 
 ENTRYPOINT ["envoy"]
 CMD ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]

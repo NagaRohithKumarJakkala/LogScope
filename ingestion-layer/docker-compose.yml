@@ -13,13 +13,13 @@ services:
     container_name: idop-envoy
     restart: unless-stopped                          # auto-recover on crash
     ports:
-      - "${ENVOY_LISTEN_PORT:-15001}:10000"          # gRPC/HTTP2 ingress
-      - "${ENVOY_ADMIN_PORT:-15002}:9901"             # Admin API (dev only)
+      - "${ENVOY_LISTEN_PORT:-15001}:${ENVOY_LISTEN_PORT:-15001}"          # gRPC/HTTP2 ingress
+      - "${ENVOY_ADMIN_PORT:-15002}:${ENVOY_ADMIN_PORT:-15002}"             # Admin API (dev only)
     depends_on:
       vector-aggregator:
         condition: service_healthy                   # FIX: was bare list — wait for Vector healthy
     healthcheck:                                     # FIX: was missing entirely
-      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9901/ready"]
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:15002/ready"]
       interval: 15s
       timeout: 3s
       start_period: 10s
@@ -36,11 +36,11 @@ services:
     restart: unless-stopped
     environment:
       - VECTOR_LOG=info
-      - REDPANDA_BROKER=${REDPANDA_BROKER:-redpanda:9092}
+      - REDPANDA_BROKER=${REDPANDA_BROKER:-redpanda:15006}
     ports:
-      - "${VECTOR_AGG_PORT:-15003}:8686"              # Vector API
-      - "${VECTOR_AGG_GRPC_PORT:-15004}:4317"         # OTLP gRPC
-      - "${VECTOR_HEALTH_PORT:-15005}:8687"           # HTTP JSON source
+      - "${VECTOR_AGG_PORT:-15003}:${VECTOR_AGG_PORT:-15003}"              # Vector API
+      - "${VECTOR_AGG_GRPC_PORT:-15004}:${VECTOR_AGG_GRPC_PORT:-15004}"         # OTLP gRPC
+      - "${VECTOR_HEALTH_PORT:-15005}:${VECTOR_HEALTH_PORT:-15005}"           # HTTP JSON source
     volumes:
       - ./vector-aggregator/vector.yaml:/etc/vector/vector.yaml:ro
       - ./vector-aggregator/vrl:/etc/vector/vrl:ro
@@ -48,7 +48,7 @@ services:
       redpanda:
         condition: service_healthy
     healthcheck:                                     # FIX: was missing — blocks envoy startup
-      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8686/health"]
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:15003/health"]
       interval: 10s
       timeout: 5s
       start_period: 15s
@@ -66,12 +66,12 @@ services:
     command:
       - redpanda
       - start
-      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
-      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:15006
-      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
-      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:15007
-      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
-      - --rpc-addr redpanda:33145
+      - --kafka-addr internal://0.0.0.0:15006,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:15006,external://localhost:15006
+      - --pandaproxy-addr internal://0.0.0.0:15007,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:15007,external://localhost:15007
+      - --schema-registry-addr 0.0.0.0:15008
+      - --rpc-addr 0.0.0.0:33145
       - --advertise-rpc-addr redpanda:33145
       - --smp 2
       - --memory 2G
@@ -81,13 +81,13 @@ services:
     ports:
       - "15006:19092"   # Kafka API (external)
       - "15007:18082"   # Pandaproxy (external)
-      - "15008:18081"   # Schema Registry (external)
-      - "15009:9644"     # Admin API
+      - "15008:15008"   # Schema Registry (external)
+      - "15009:9644"    # Admin API (external)
     volumes:
       - redpanda-data:/var/lib/redpanda/data
       - ./redpanda/scripts:/etc/redpanda/scripts:ro
     healthcheck:
-      test: ["CMD", "rpk", "cluster", "health"]
+      test: ["CMD", "rpk", "-X", "brokers=redpanda:15006", "-X", "admin.hosts=redpanda:9644", "cluster", "health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -102,7 +102,7 @@ services:
     environment:
       - CONFIG_FILEPATH=/etc/redpanda/console-config.yaml
     ports:
-      - "15010:8080"
+      - "15010:15010"
     volumes:
       - ./redpanda/console-config.yaml:/etc/redpanda/console-config.yaml:ro
     depends_on:
@@ -117,7 +117,7 @@ services:
     container_name: idop-redpanda-init
     entrypoint: ["/bin/bash", "/etc/redpanda/scripts/create-topics.sh"]
     environment:
-      - REDPANDA_BROKER=redpanda:9092
+      - REDPANDA_BROKER=redpanda:15006
     volumes:
       - ./redpanda/scripts/create-topics.sh:/etc/redpanda/scripts/create-topics.sh:ro
     depends_on:
@@ -135,8 +135,8 @@ services:
     container_name: idop-clickhouse
     restart: unless-stopped
     ports:
-      - "${CLICKHOUSE_HTTP_PORT:-15011}:8123"         # HTTP interface
-      - "${CLICKHOUSE_NATIVE_PORT:-15012}:9000"       # Native TCP
+      - "${CLICKHOUSE_HTTP_PORT:-15011}:${CLICKHOUSE_HTTP_PORT:-15011}"         # HTTP interface
+      - "${CLICKHOUSE_NATIVE_PORT:-15012}:${CLICKHOUSE_NATIVE_PORT:-15012}"       # Native TCP
     environment:
       - CLICKHOUSE_USER=${CLICKHOUSE_USER:-default}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-changeme}
@@ -149,7 +149,7 @@ services:
       redpanda:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      test: ["CMD", "clickhouse-client", "--port", "15012", "--user", "default", "--password", "changeme", "--query", "SELECT 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -300,11 +300,12 @@ services:
     restart: unless-stopped
     command: jobmanager
     ports:
-      - "${FLINK_JOBMANAGER_PORT:-15013}:8081"        # Web UI
+      - "${FLINK_JOBMANAGER_PORT:-15013}:${FLINK_JOBMANAGER_PORT:-15013}"        # Web UI
     environment:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
+        rest.port: ${FLINK_JOBMANAGER_PORT:-15013}
         state.backend: rocksdb
         state.checkpoints.dir: file:///opt/flink/checkpoints
         execution.checkpointing.interval: ${FLINK_CHECKPOINT_INTERVAL_MS:-30000}
@@ -316,7 +317,7 @@ services:
       redpanda:
         condition: service_healthy
     healthcheck:                                     # FIX: was missing entirely
-      test: ["CMD-SHELL", "curl -sf http://localhost:8081/overview || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:15013/overview || exit 1"]
       interval: 15s
       timeout: 5s
       start_period: 30s
@@ -355,7 +356,7 @@ services:
     build: ./flink
     container_name: idop-flink-job-submit
     entrypoint: ["/opt/flink/bin/flink"]
-    command: ["run", "-d", "-m", "flink-jobmanager:8081", "/opt/flink/usrlib/ingestion-hot-path-1.0.0.jar"]
+    command: ["run", "-d", "-m", "flink-jobmanager:${FLINK_JOBMANAGER_PORT:-15013}", "/opt/flink/usrlib/ingestion-hot-path-1.0.0.jar"]
     depends_on:
       flink-jobmanager:
         condition: service_healthy
@@ -375,11 +376,15 @@ services:
     container_name: idop-prometheus
     restart: unless-stopped
     ports:
-      - "${PROMETHEUS_PORT:-15014}:9090"
+      - "${PROMETHEUS_PORT:-15014}:${PROMETHEUS_PORT:-15014}"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.listen-address=:${PROMETHEUS_PORT:-15014}"
     volumes:
       - prometheus-data:/prometheus
     healthcheck:                                     # FIX: was missing entirely
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:15014/-/healthy || exit 1"]
       interval: 15s
       timeout: 5s
       start_period: 10s
@@ -392,10 +397,11 @@ services:
     container_name: idop-grafana
     restart: unless-stopped
     ports:
-      - "${GRAFANA_PORT:-15015}:3000"
+      - "${GRAFANA_PORT:-15015}:${GRAFANA_PORT:-15015}"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
       - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource
+      - GF_SERVER_HTTP_PORT=${GRAFANA_PORT:-15015}
       # ── Portal Embedding Support ──
       - GF_SECURITY_ALLOW_EMBEDDING=true
       - GF_AUTH_ANONYMOUS_ENABLED=true
@@ -407,7 +413,7 @@ services:
       prometheus:
         condition: service_healthy                   # FIX: was bare list — wait for Prometheus
     healthcheck:                                     # FIX: was missing entirely
-      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:15015/api/health || exit 1"]
       interval: 15s
       timeout: 5s
       start_period: 15s
@@ -420,9 +426,12 @@ services:
     container_name: idop-alertmanager
     restart: unless-stopped
     ports:
-      - "${ALERTMANAGER_PORT:-15016}:9093"
+      - "${ALERTMANAGER_PORT:-15016}:${ALERTMANAGER_PORT:-15016}"
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--web.listen-address=:${ALERTMANAGER_PORT:-15016}"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9093/-/healthy || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:15016/-/healthy || exit 1"]
       interval: 15s
       timeout: 5s
       start_period: 10s

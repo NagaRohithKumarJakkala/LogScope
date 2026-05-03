@@ -40,6 +40,7 @@ services:
       - UPSTREAM_ADDRESS=${UPSTREAM_ADDRESS:-dummy-lb:9000}
       - TENANT_ID=${TENANT_ID:-default}
       - VECTOR_LOG=${VECTOR_LOG:-info}
+      - LEGACY_SERVER_HOST_PORT=${LEGACY_SERVER_HOST_PORT:-8084}
     depends_on:
       - dummy-lb
       - legacy-server
@@ -73,8 +74,10 @@ services:
   legacy-server:
     build: ./legacy-server
     container_name: legacy-server
+    environment:
+      - PORT=${LEGACY_SERVER_HOST_PORT:-8084}
     ports:
-      - "${LEGACY_SERVER_HOST_PORT:-8084}:8084"
+      - "${LEGACY_SERVER_HOST_PORT:-8084}:${LEGACY_SERVER_HOST_PORT:-8084}"
     restart: unless-stopped
 
   # -------------------------------------------

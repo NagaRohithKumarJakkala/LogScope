@@ -5,6 +5,7 @@ Vector polls this endpoint periodically via the HTTP client source.
 """
 
 from flask import Flask, jsonify
+import os
 import random
 import time
 import uuid
@@ -95,5 +96,6 @@ def health():
 
 
 if __name__ == "__main__":
-    print("[legacy-server] Starting mock legacy API on port 8084...")
-    app.run(host="0.0.0.0", port=8084)
+    port = int(os.getenv("PORT", "8084"))
+    print(f"[legacy-server] Starting mock legacy API on port {port}...")
+    app.run(host="0.0.0.0", port=port)

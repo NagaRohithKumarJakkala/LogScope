@@ -303,7 +303,7 @@ def main():
     parser.add_argument(
         "--envoy",
         action="store_true",
-        help="Route HTTP traffic through Envoy (port 10000) instead of directly to Vector (port 8687)",
+        help="Route HTTP traffic through Envoy (port 15001) instead of directly to Vector (port 15005)",
     )
     parser.add_argument(
         "--tenant",

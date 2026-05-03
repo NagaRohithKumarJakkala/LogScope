@@ -24,7 +24,7 @@ Important distinction:
 
 - Collector sink: `rust-cli/g17/vector.toml` (`[sinks.http_0]`)
 - Ingestion entrypoint: `ingestion-layer/envoy/envoy.yaml`
-- Ingestion receiver: `ingestion-layer/vector-aggregator/vector.yaml` (`http_json` source on `8687`)
+- Ingestion receiver: `ingestion-layer/vector-aggregator/vector.yaml` (`http_json` source on `15005`)
 - Compose wiring: `ingestion-layer/docker-compose.yml`
 
 ## Recommended Production Topology
@@ -94,14 +94,14 @@ volumes:
 
 ```yaml
 ports:
-  - "443:10000"
-  - "${ENVOY_ADMIN_PORT:-15002}:9901"
+  - "443:15001"
+  - "${ENVOY_ADMIN_PORT:-15002}:${ENVOY_ADMIN_PORT:-15002}"
 ```
 
 Notes:
 
 - In cloud/VPS deployments, you can keep Envoy internal and terminate TLS at an external load balancer instead.
-- Never expose admin port `9901` to the public internet in production.
+- Never expose admin port `15002` to the public internet in production.
 
 ## Step 4: Point Collector to HTTPS Endpoint
 

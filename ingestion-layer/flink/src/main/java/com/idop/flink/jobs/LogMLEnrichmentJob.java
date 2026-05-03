@@ -24,7 +24,7 @@ public class LogMLEnrichmentJob {
     public static void run(ParameterTool params) throws Exception {
         final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
 
-        String brokers = params.get("brokers", "redpanda:9092");
+        String brokers = params.get("brokers", "redpanda:15006");
         String mlFeaturesTopic = params.get("ml-features-topic", "telemetry-ml-features");
         String predictionsTopic = params.get("predictions-topic", "ml-predictions");
         String mlServiceUrl = params.get("ml-service-url", "http://ml-service:8000");

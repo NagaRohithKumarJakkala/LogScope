@@ -40,6 +40,7 @@ fn main() -> anyhow::Result<()> {
             generator::generate_vector_config(&cfg)?;
             generator::generate_docker_compose(&cfg)?;
             generator::generate_env(&cfg)?;
+            generator::generate_tls_assets_script(&cfg)?;
             println!("Generated configs");
         }
 

@@ -60,6 +60,7 @@ nul
 *.zip
 
 log-collector/test-demo/
+log-collector/target/
 access.log
 !vector-pipeline/configs.d/legacy.toml
 

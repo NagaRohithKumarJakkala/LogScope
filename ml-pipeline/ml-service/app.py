@@ -144,7 +144,7 @@ class EmbeddingEngine:
         self._hash = HashingVectorizer(
             n_features=EMBED_DIM,
             alternate_sign=False,
-            norm=None,
+            norm=None,  # type: ignore[arg-type]
             lowercase=True,
             token_pattern=r"(?u)\b\w+\b",
         )
@@ -164,7 +164,7 @@ class EmbeddingEngine:
         if self._st is not None:
             vec = self._st.encode([text], convert_to_numpy=True, normalize_embeddings=True)[0]
             return tuple(np.asarray(vec, dtype=np.float32).tolist())
-        dense = self._hash.transform([text]).toarray()[0].astype(np.float32)
+        dense = self._hash.transform([text]).toarray()[0].astype(np.float32)  # type: ignore[call-arg]
         norm = float(np.linalg.norm(dense))
         if norm > 0:
             dense = dense / norm
@@ -747,7 +747,7 @@ async def predict_compat(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     window_end = _safe_int(payload.get("window_end_epoch_ms"), window_start)
 
     risk_model, cause_model, service_cause_model, latency_model, cause_encoder, service_cause_encoder = _ml_predictor.get_models()
-    if risk_model is None:
+    if risk_model is None or cause_model is None or latency_model is None or cause_encoder is None:
         # Fallback to fail-open
         return {
             "prediction_id": str(uuid.uuid4()),

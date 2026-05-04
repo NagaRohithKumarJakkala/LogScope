@@ -154,7 +154,7 @@ if exists(.session_id) { .session_id = "[REDACTED_SESSION]" }
 
 # IP addresses
 if match(body_str, r'\b\d{1,3}(\.\d{1,3}){3}\b') {
-  body_str = replace(body_str, r'\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b', "\\1.XXX.XXX")
+  body_str = replace(body_str, r'\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b', "[REDACTED_IP]")
 }
 
 # MAC addresses

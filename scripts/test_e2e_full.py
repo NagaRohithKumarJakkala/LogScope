@@ -419,8 +419,7 @@ def check_flink_jobs():
 # ═══════════════════════════════════════════════════════════
 def check_clickhouse_predictions():
     q = "SELECT count() as cnt FROM telemetry.ml_predictions"
-        r = requests.get("http://localhost:15011",
-                     params={"query": q, "default_format": "JSON",
+    r = requests.get("http://localhost:15011", params={"query": q, "default_format": "JSON",
                              "user": "default", "password": "changeme"}, timeout=10)
     if not r.ok:
         return True, f"Query status: {r.status_code} (table may have 0 rows if Flink ML job hasn't run yet)"

@@ -45,9 +45,8 @@ It provides:
 
 ### 🧠 Smart Detection
 
-* Detect running processes (nginx, postgres)
-* Detect Docker containers
-* Detect filesystem logs
+* Suggest core ingress receivers based on available ports
+* Offer OTel and Syslog setup prompts only
 
 ### 🧰 CLI Tools
 
@@ -137,6 +136,8 @@ g17 add postgres
 ```bash
 g17 detect
 ```
+
+This command now focuses on the basic OTel and Syslog receiver prompts.
 
 ---
 

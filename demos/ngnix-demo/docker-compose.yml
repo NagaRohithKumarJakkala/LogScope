@@ -2,7 +2,22 @@ version: '3.8'
 services:
   nginx:
     image: nginx:latest
+    container_name: nginx-demo
     ports:
       - "8080:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf
+      # Enable access to logs for collection
+      - ./logs:/var/log/nginx
+      
+    environment:
+      - TZ=UTC
+    # Syslog driver for log forwarding to edge agent
+    logging:
+      driver: syslog
+      options:
+        syslog-address: ${SYSLOG_ADDRESS:-tcp://127.0.0.1:15140}
+        syslog-format: rfc5424
+        tag: nginx-demo
+    extra_hosts:
+      - "host.docker.internal:172.17.0.1"

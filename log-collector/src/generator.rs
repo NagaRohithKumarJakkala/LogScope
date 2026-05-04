@@ -1151,6 +1151,22 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
             Source::Syslog { port, .. } => {
                 ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
             }
+            Source::Nginx {
+                access_log,
+                error_log,
+                ..
+            } => {
+                for path in [access_log.as_deref(), error_log.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let (host_path, container_path) = file_source_mount(path);
+                    let vol = format!("            - {}:{}:ro", host_path, container_path);
+                    if !volumes.iter().any(|v| v == &vol) {
+                        volumes.push(vol);
+                    }
+                }
+            }
             Source::File { path, read_from: _, .. } => {
                 if !path.starts_with("/demo") {
                     let (host_path, container_path) = file_source_mount(path);

@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -20,7 +20,7 @@ pub enum Commands {
     Down,
     Logs,
     Validate,
-    Add { source_type: String },
+    Add { source_type: SourceType },
     Detect,
     Wizard,
     Template {
@@ -31,6 +31,16 @@ pub enum Commands {
     Test,
     Tail,
     Dashboard,
+}
+
+#[derive(Clone, ValueEnum, Debug)]
+pub enum SourceType {
+    #[value(alias = "otel", help = "OTel receiver")]
+    Otel,
+    #[value(alias = "syslog", help = "Syslog receiver")]
+    Syslog,
+    #[value(alias = "file", help = "Filesystem file")]
+    File,
 }
 
 // ============================================================================
@@ -123,12 +133,12 @@ mod tests {
 
     #[test]
     fn test_cli_add_command_parsing() {
-        let args = vec!["g17", "add", "postgres"];
+        let args = vec!["g17", "add", "otel"];
         let cli = Cli::try_parse_from(args).expect("Failed to parse add command");
 
         match cli.command {
             Commands::Add { source_type } => {
-                assert_eq!(source_type, "postgres");
+                assert!(matches!(source_type, SourceType::Otel));
             },
             _ => panic!("Expected Add command"),
         }
@@ -136,12 +146,12 @@ mod tests {
 
     #[test]
     fn test_cli_add_command_nginx() {
-        let args = vec!["g17", "add", "nginx"];
+        let args = vec!["g17", "add", "file"];
         let cli = Cli::try_parse_from(args).expect("Failed to parse add command");
 
         match cli.command {
             Commands::Add { source_type } => {
-                assert_eq!(source_type, "nginx");
+                assert!(matches!(source_type, SourceType::File));
             },
             _ => panic!("Expected Add command"),
         }
@@ -270,7 +280,7 @@ mod tests {
             vec!["g17", "down"],
             vec!["g17", "logs"],
             vec!["g17", "validate"],
-            vec!["g17", "add", "postgres"],
+            vec!["g17", "add", "file"],
             vec!["g17", "detect"],
             vec!["g17", "wizard"],
             vec!["g17", "template", "test"],

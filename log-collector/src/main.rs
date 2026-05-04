@@ -11,7 +11,7 @@ mod plugins;
 mod runtime;
 
 use clap::Parser;
-use cli::{Cli, Commands};
+use cli::{Cli, Commands, SourceType};
 use std::{env, fs, path::PathBuf};
 
 fn apply_project_directory(project_dir: Option<PathBuf>) -> anyhow::Result<()> {
@@ -61,7 +61,12 @@ fn main() -> anyhow::Result<()> {
             println!("Config is valid:\n{:#?}", cfg);
         }
         Commands::Add { source_type } => {
-            config::add_source("g17.yaml", &source_type)?;
+            let st = match source_type {
+                SourceType::Otel => "otel",
+                SourceType::Syslog => "syslog",
+                SourceType::File => "file",
+            };
+            config::add_source("g17.yaml", st)?;
         }
         Commands::Detect => {
             config::detect_sources("g17.yaml")?;

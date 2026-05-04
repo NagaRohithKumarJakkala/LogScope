@@ -61,6 +61,8 @@ nul
 
 log-collector/test-demo/
 log-collector/target/
+log-collector/nginx-test/
+log-collector/otel-test/
 access.log
 !vector-pipeline/configs.d/legacy.toml
 

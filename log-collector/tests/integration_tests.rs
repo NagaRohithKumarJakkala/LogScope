@@ -26,7 +26,14 @@ fn run_cli(args: &[&str]) -> std::process::Output {
 }
 
 fn run_cli_in(dir: &str, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_g17"))
+    let exe = std::env::var("CARGO_BIN_EXE_g17")
+        .or_else(|_| std::env::var("CARGO_BIN_EXE_log-collector"))
+        .unwrap_or_else(|_| {
+            let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+            format!("{}/target/debug/log-collector", manifest)
+        });
+
+    Command::new(exe)
         .current_dir(dir)
         .args(args)
         .output()
@@ -38,7 +45,7 @@ fn get_test_file_path(filename: &str) -> String {
     let possible_paths = vec![
         format!("tests/{}", filename),
         format!("./tests/{}", filename),
-        format!("{}/tests/{}", env!("CARGO_MANIFEST_DIR"), filename),
+        format!("{}/tests/{}", std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()), filename),
     ];
 
     for path in possible_paths {
@@ -131,7 +138,14 @@ fn test_cli_doctor_command() {
 #[test]
 fn test_cli_help_equivalent() {
     // Test that the CLI accepts help-like commands
-    let output = Command::new(env!("CARGO_BIN_EXE_g17"))
+    let exe = std::env::var("CARGO_BIN_EXE_g17")
+        .or_else(|_| std::env::var("CARGO_BIN_EXE_log-collector"))
+        .unwrap_or_else(|_| {
+            let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+            format!("{}/target/debug/log-collector", manifest)
+        });
+
+    let output = Command::new(exe)
         .args(&["list-templates"])
         .output()
         .expect("Failed to execute command");

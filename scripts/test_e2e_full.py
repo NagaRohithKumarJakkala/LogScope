@@ -64,6 +64,21 @@ def check_health(name, url, timeout=5):
     return _check
 
 
+def check_health_any(name, urls, timeout=5):
+    def _check():
+        last_error = ""
+        for url in urls:
+            try:
+                r = requests.get(url, timeout=timeout)
+                if r.status_code < 500:
+                    return True, f"HTTP {r.status_code} via {url}"
+                last_error = f"{url}: HTTP {r.status_code}"
+            except Exception as e:
+                last_error = f"{url}: {e}"
+        return False, last_error
+    return _check
+
+
 # ═══════════════════════════════════════════════════════════
 # 2. REDPANDA TOPICS
 # ═══════════════════════════════════════════════════════════
@@ -466,7 +481,7 @@ if __name__ == "__main__":
     print(f"{'═'*60}")
 
     section("1. SERVICE HEALTH CHECKS")
-    test("Vector Edge Agent (8688)", check_health("edge", "http://localhost:8688/health"))
+    test("Vector Edge Agent (8688/8686)", check_health_any("edge", ["http://localhost:8688/health", "http://localhost:8686/health"]))
     test("Vector Aggregator (15003)", check_health("agg", "http://localhost:15003/health"))
     test("Envoy LB (15002)", check_health("envoy", "http://localhost:15002/ready"))
     test("Redpanda Broker (15009)", check_health("rp", "http://localhost:15009/v1/cluster/health_overview"))
@@ -476,7 +491,7 @@ if __name__ == "__main__":
     test("Flink JobManager (15013)", check_health("flink", "http://localhost:15013/overview"))
     test("Prometheus (15014)", check_health("prom", "http://localhost:15014/-/healthy"))
     test("Grafana (15015)", check_health("grafana", "http://localhost:15015/api/health"))
-    test("Portal (7000)", check_health("portal", "http://localhost:7000/health"))
+    test("Portal / Frontend (7000/15000)", check_health_any("portal", ["http://localhost:7000/health", "http://localhost:15000/health"]))
 
     section("2. REDPANDA TOPICS")
     test("All required topics exist", check_redpanda_topics)

@@ -19,6 +19,7 @@ app.py::extract_feature_vector().
 import os
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -92,6 +93,8 @@ ROOT_CAUSE_SERVICE_CLASSES: List[str] = [
 ]
 
 MODEL_VERSION = "v2.0.0"
+CLICKHOUSE_LOAD_MAX_ATTEMPTS = int(os.getenv("CLICKHOUSE_LOAD_MAX_ATTEMPTS", "5"))
+CLICKHOUSE_LOAD_RETRY_DELAY_SEC = float(os.getenv("CLICKHOUSE_LOAD_RETRY_DELAY_SEC", "2.0"))
 
 
 # ── Synthetic data generation ─────────────────────────────────────────────────
@@ -287,7 +290,7 @@ def _generate_class_samples(cls: str, n: int, rng: np.random.Generator) -> List[
     return rows
 
 
-def generate_synthetic_data(n_samples: int = 60000, seed: int = 42) -> pd.DataFrame:
+def generate_synthetic_data(n_samples: int = 100000, seed: int = 42) -> pd.DataFrame:
     """Generate a balanced synthetic training dataset covering all 8 failure scenarios."""
     rng = np.random.default_rng(seed)
 
@@ -377,8 +380,11 @@ def load_clickhouse_data(
     user: str,
     password: str,
     lookback_hours: int = 168,
+    max_attempts: int = CLICKHOUSE_LOAD_MAX_ATTEMPTS,
+    retry_delay_sec: float = CLICKHOUSE_LOAD_RETRY_DELAY_SEC,
 ) -> Optional[pd.DataFrame]:
     """Attempt to aggregate training data from ClickHouse 5-minute windows."""
+    log.info("Loading training data from ClickHouse endpoint %s", clickhouse_url)
     sql = f"""
     SELECT
         count()                                         AS vol_event_count,
@@ -425,9 +431,9 @@ def load_clickhouse_data(
         countIf(JSONExtractString(ml_features,'log_body_category')='normal_operation')   / count() AS cat_normal_operation,
         countIf(is_security_flag = 1)                   AS sec_event_count,
         max(is_anomalous)                               AS is_anomalous,
-        any(anomaly_reason)                             AS root_cause,
-        any(error_class)                                AS error_class,
-        any(body)                                       AS body
+        any(anomaly_reason)                             AS sampled_root_cause,
+        any(error_class)                                AS sampled_error_class,
+        any(body)                                       AS sampled_body
     FROM telemetry.logs
     WHERE timestamp > now() - INTERVAL {lookback_hours} HOUR
     GROUP BY
@@ -437,22 +443,60 @@ def load_clickhouse_data(
     HAVING vol_event_count >= 5
     FORMAT JSON
     """
-    try:
-        resp = requests.post(
-            clickhouse_url,
-            data=sql.encode(),
-            params={"user": user, "password": password, "default_format": "JSON"},
-            timeout=90,
-        )
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = requests.post(
+                clickhouse_url,
+                data=sql.encode(),
+                params={"user": user, "password": password, "default_format": "JSON"},
+                timeout=90,
+            )
+        except requests.RequestException as exc:
+            if attempt < max_attempts:
+                delay = retry_delay_sec * attempt
+                log.warning(
+                    "ClickHouse request failed on attempt %d/%d: %s; retrying in %.1fs",
+                    attempt,
+                    max_attempts,
+                    exc,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+            log.warning("ClickHouse data load failed after %d attempts: %s", max_attempts, exc)
+            return None
+
         if not resp.ok:
+            if resp.status_code in {502, 503, 504} and attempt < max_attempts:
+                delay = retry_delay_sec * attempt
+                log.warning(
+                    "ClickHouse returned %s on attempt %d/%d; retrying in %.1fs",
+                    resp.status_code,
+                    attempt,
+                    max_attempts,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
             log.warning("ClickHouse returned %s: %s", resp.status_code, resp.text[:200])
             return None
-        result = resp.json()
+
+        try:
+            result = resp.json()
+        except ValueError as exc:
+            log.warning("ClickHouse returned invalid JSON: %s", exc)
+            return None
+
         if result.get("rows", 0) < 100:
             log.info("Only %d ClickHouse rows found — need ≥100; falling back to synthetic data", result.get("rows", 0))
             return None
 
         df = pd.DataFrame(result["data"])
+        df = df.rename(columns={
+            "sampled_root_cause": "root_cause",
+            "sampled_error_class": "error_class",
+            "sampled_body": "body",
+        })
         df["is_anomalous"] = pd.to_numeric(df["is_anomalous"], errors="coerce").fillna(0).astype(int)
         df["root_cause"] = df.apply(
             lambda r: _REASON_MAP.get(str(r.get("root_cause", "")), "normal")
@@ -463,6 +507,9 @@ def load_clickhouse_data(
             lambda r: _derive_root_cause_service(r) if int(r.get("is_anomalous", 0)) == 1 else "unknown",
             axis=1,
         )
+
+        df = _ensure_min_label_count(df, "root_cause")
+        df = _ensure_min_label_count(df, "root_cause_service")
 
         sem_matrix = np.vstack([
             _semantic_vector_for_class(str(cls))
@@ -480,9 +527,49 @@ def load_clickhouse_data(
                 df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0).clip(lower=0)
         log.info("Loaded %d training windows from ClickHouse", len(df))
         return df[FEATURE_NAMES + ["root_cause", "root_cause_service", "is_anomalous"]].copy()
-    except Exception as exc:
-        log.warning("ClickHouse data load failed: %s", exc)
+
+    log.warning("ClickHouse data load failed after %d attempts without a usable response", max_attempts)
+    return None
+
+
+def _stratify_if_possible(labels: np.ndarray, context: str) -> Optional[np.ndarray]:
+    unique_labels, counts = np.unique(labels, return_counts=True)
+    if len(unique_labels) < 2 or int(counts.min()) < 2:
+        label_counts = {str(label): int(count) for label, count in zip(unique_labels.tolist(), counts.tolist())}
+        log.warning("Skipping stratified split for %s because label counts are too small: %s", context, label_counts)
         return None
+    return labels
+
+
+def _ensure_min_label_count(
+    df: pd.DataFrame,
+    label_column: str,
+    min_count: int = 2,
+    random_state: int = 42,
+) -> pd.DataFrame:
+    label_counts = df[label_column].value_counts()
+    rare_labels = label_counts[label_counts < min_count]
+    if rare_labels.empty:
+        return df
+
+    duplicate_frames = [df]
+    for label_value, count in rare_labels.items():
+        needed = min_count - int(count)
+        if needed <= 0:
+            continue
+        label_rows = df[df[label_column] == label_value]
+        if label_rows.empty:
+            continue
+        duplicate_frames.append(label_rows.sample(n=needed, replace=True, random_state=random_state))
+
+    expanded = pd.concat(duplicate_frames, ignore_index=True)
+    expanded = expanded.sample(frac=1.0, random_state=random_state).reset_index(drop=True)
+    log.warning(
+        "Upsampled %s to preserve stratified splitting; label counts were %s",
+        label_column,
+        {str(label): int(count) for label, count in label_counts.items()},
+    )
+    return expanded
 
 
 # ── Model training ────────────────────────────────────────────────────────────
@@ -504,6 +591,12 @@ def train_all_models(
         log.info("Generating synthetic training data (60 000 samples)…")
         df = generate_synthetic_data()
         data_source = "synthetic"
+    else:
+        log.info("Augmenting ClickHouse windows with synthetic calibration data…")
+        synthetic_df = generate_synthetic_data()
+        df = pd.concat([df, synthetic_df], ignore_index=True)
+        df = df.sample(frac=1.0, random_state=42).reset_index(drop=True)
+        data_source = "hybrid"
 
     X = np.asarray(df[FEATURE_NAMES].to_numpy(), dtype=np.float32)
     y_binary = np.asarray(df["is_anomalous"].to_numpy(), dtype=np.int32)
@@ -515,8 +608,9 @@ def train_all_models(
 
     # ── 1. Incident Risk (binary) ────────────────────────────────────────────
     log.info("Training incident risk classifier…")
+    risk_stratify = _stratify_if_possible(y_binary, "risk model")
     X_tr, X_val, y_tr, y_val = train_test_split(
-        X, y_binary, test_size=0.2, random_state=42, stratify=y_binary
+        X, y_binary, test_size=0.2, random_state=42, stratify=risk_stratify
     )
     risk_model = lgb.LGBMClassifier(
         n_estimators=500, learning_rate=0.05, num_leaves=63, max_depth=8,
@@ -544,8 +638,9 @@ def train_all_models(
     log.info("Training root cause classifier…")
     le = LabelEncoder()
     y_cls = le.fit_transform(y_class.astype(str))
+    root_cause_stratify = _stratify_if_possible(y_cls, "root cause classifier")
     X_tr2, X_val2, y_tr2, y_val2 = train_test_split(
-        X, y_cls, test_size=0.2, random_state=42, stratify=y_cls
+        X, y_cls, test_size=0.2, random_state=42, stratify=root_cause_stratify
     )
     cause_model = lgb.LGBMClassifier(
         n_estimators=500, learning_rate=0.05, num_leaves=63, max_depth=8,
@@ -572,8 +667,9 @@ def train_all_models(
     log.info("Training root cause service classifier…")
     service_encoder = LabelEncoder()
     y_service_cls = service_encoder.fit_transform(y_service)
+    service_cause_stratify = _stratify_if_possible(y_service_cls, "root cause service classifier")
     X_tr2b, X_val2b, y_tr2b, y_val2b = train_test_split(
-        X, y_service_cls, test_size=0.2, random_state=42, stratify=y_service_cls
+        X, y_service_cls, test_size=0.2, random_state=42, stratify=service_cause_stratify
     )
     service_model = lgb.LGBMClassifier(
         n_estimators=500, learning_rate=0.05, num_leaves=63, max_depth=8,
@@ -664,7 +760,7 @@ if __name__ == "__main__":
     parser.add_argument("--model-dir", default="/models")
     # parser.add_argument("--clickhouse-url", default="http://localhost:15011",
     #                     help="ClickHouse HTTP URL, e.g. http://localhost:15011")
-    parser.add_argument("--clickhouse-url", default="http://clickhouse:15011",   
+    parser.add_argument("--clickhouse-url", default=os.getenv("CLICKHOUSE_URL", "http://clickhouse:15011"),
                         help="ClickHouse HTTP URL, e.g. http://clickhouse:15011")
 
     parser.add_argument("--user", default="default")

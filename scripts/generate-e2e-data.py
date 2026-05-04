@@ -3,9 +3,9 @@
 IDOP End-to-End Data Generator
 
 Sends realistic telemetry through the FULL pipeline:
-  Edge Agent (OTLP gRPC :4317) → normalize + PII mask →
-    Vector Aggregator → route → Redpanda → ClickHouse (cold) + Flink (hot)
-    → visible in Portal (http://localhost:7000)
+    Edge Agent (OTLP gRPC :4317) → normalize + PII mask →
+        Vector Aggregator → route → Redpanda → ClickHouse (cold) + Flink (hot)
+        → visible in Portal (http://localhost:7000) or the Next.js frontend (http://localhost:15000)
 
 Usage:
     python scripts/generate-e2e-data.py                      # 500 events via OTLP
@@ -22,6 +22,7 @@ import sys
 import time
 import uuid
 import concurrent.futures
+from pathlib import Path
 from typing import List, Dict, Optional, Any
 from datetime import datetime, timezone
 
@@ -40,8 +41,18 @@ AGGREGATOR_HTTP = "http://localhost:15005"
 CLICKHOUSE_URL = os.getenv("CLICKHOUSE_URL", "http://localhost:15011")
 CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
 CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "changeme")
+CLICKHOUSE_DATABASE = os.getenv("CLICKHOUSE_DATABASE", "telemetry")
 PORTAL_URL = "http://localhost:7000"
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:15000")
 REDPANDA_CONSOLE_URL = f"http://localhost:{os.getenv('REDPANDA_CONSOLE_HOST_PORT', '15010')}"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CLICKHOUSE_SCHEMA_DIR = REPO_ROOT / "ingestion-layer" / "clickhouse" / "schemas"
+CLICKHOUSE_SCHEMA_FILES = [
+    "001_create_databases.sql",
+    "002_kafka_engine.sql",
+    "003_telemetry_table.sql",
+    "004_materialized_view.sql",
+]
 
 # ── Data Templates ──
 SERVICES = [
@@ -202,23 +213,105 @@ def send_to_edge_http(events: List[Dict[str, Any]]) -> int:
     return sent
 
 
+def clickhouse_query(
+    query: str,
+    *,
+    default_format: str = "JSON",
+    timeout: int = 10,
+    method: str = "GET",
+) -> requests.Response:
+    """Run a ClickHouse HTTP query using the configured credentials."""
+    request_kwargs = {
+        "params": {
+            "user": CLICKHOUSE_USER,
+            "password": CLICKHOUSE_PASSWORD,
+            "default_format": default_format,
+        },
+        "timeout": timeout,
+    }
+
+    if method.upper() == "POST":
+        request_kwargs["data"] = query.encode("utf-8")
+    else:
+        request_kwargs["params"]["query"] = query
+
+    request_method = requests.post if method.upper() == "POST" else requests.get
+    return request_method(CLICKHOUSE_URL, **request_kwargs)
+
+
+def clickhouse_table_exists(database: str, table: str) -> bool:
+    query = (
+        "SELECT count() AS cnt FROM system.tables "
+        f"WHERE database = '{database}' AND name = '{table}'"
+    )
+    try:
+        resp = clickhouse_query(query)
+        resp.raise_for_status()
+        payload = resp.json()
+        if not payload.get("data"):
+            return False
+        return int(payload["data"][0]["cnt"]) > 0
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return False
+
+
+def iter_sql_statements(schema_sql: str):
+    """Yield executable SQL statements from a schema file."""
+    cleaned_lines = []
+    for line in schema_sql.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        cleaned_lines.append(line)
+
+    cleaned_sql = "\n".join(cleaned_lines)
+    for statement in cleaned_sql.split(";"):
+        statement = statement.strip()
+        if statement:
+            yield statement
+
+
+def bootstrap_clickhouse_schema() -> bool:
+    """Apply the ClickHouse schema when the live instance is missing telemetry tables."""
+    if clickhouse_table_exists(CLICKHOUSE_DATABASE, "logs"):
+        return True
+
+    print("  ClickHouse telemetry schema is missing; bootstrapping schema files...")
+    for schema_name in CLICKHOUSE_SCHEMA_FILES:
+        schema_path = CLICKHOUSE_SCHEMA_DIR / schema_name
+        try:
+            schema_sql = schema_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"  ✗ Failed to read {schema_path}: {exc}")
+            return False
+
+        for statement in iter_sql_statements(schema_sql):
+            try:
+                resp = clickhouse_query(statement, default_format="JSON", timeout=30, method="POST")
+                resp.raise_for_status()
+            except requests.RequestException as exc:
+                print(f"  ✗ Failed to apply {schema_name}: {exc}")
+                return False
+
+    if clickhouse_table_exists(CLICKHOUSE_DATABASE, "logs"):
+        print("  ✓ ClickHouse schema is ready")
+        return True
+
+    print("  ✗ ClickHouse schema bootstrap completed, but telemetry.logs is still missing")
+    return False
+
+
 def verify_clickhouse(expected_count: int, timeout: int = 30) -> bool:
     """Query ClickHouse to verify data arrived in the cold path table."""
     print(f"\n  Waiting up to {timeout}s for data to appear in ClickHouse...")
-    query = "SELECT count() as cnt FROM telemetry.logs"
+    if not bootstrap_clickhouse_schema():
+        return False
+
+    query = f"SELECT count() as cnt FROM {CLICKHOUSE_DATABASE}.logs"
 
     for _ in range(timeout):
         try:
-            resp = requests.get(
-                CLICKHOUSE_URL,
-                params={
-                    "query": query,
-                    "default_format": "JSON",
-                    "user": CLICKHOUSE_USER,
-                    "password": CLICKHOUSE_PASSWORD,
-                },
-                timeout=5
-            )
+            resp = clickhouse_query(query, default_format="JSON", timeout=5)
             if resp.status_code == 200:
                 data = resp.json()
                 count = int(data["data"][0]["cnt"])
@@ -230,24 +323,18 @@ def verify_clickhouse(expected_count: int, timeout: int = 30) -> bool:
                     sample_q = (
                         "SELECT service_name, severity_text, tenant_id, "
                         "substring(body, 1, 80) as body_preview "
-                        "FROM telemetry.logs "
+                        f"FROM {CLICKHOUSE_DATABASE}.logs "
                         "ORDER BY timestamp DESC LIMIT 5"
                     )
-                    sample_resp = requests.get(
-                        CLICKHOUSE_URL,
-                        params={
-                            "query": sample_q,
-                            "default_format": "PrettyCompact",
-                            "user": CLICKHOUSE_USER,
-                            "password": CLICKHOUSE_PASSWORD,
-                        },
-                        timeout=5
-                    )
+                    sample_resp = clickhouse_query(sample_q, default_format="PrettyCompact", timeout=5)
                     if sample_resp.status_code == 200:
                         print("\n  Latest events in ClickHouse:")
                         for line in sample_resp.text.strip().split("\n"):
                             print(f"    {line}")
                     return True
+            elif resp.status_code == 404:
+                if not bootstrap_clickhouse_schema():
+                    return False
         except requests.RequestException:
             pass
         time.sleep(1)
@@ -258,16 +345,22 @@ def verify_clickhouse(expected_count: int, timeout: int = 30) -> bool:
 
 def verify_portal() -> bool:
     """Check if the portal is accessible."""
-    try:
-        resp = requests.get(f"{PORTAL_URL}/health", timeout=3)
-        if resp.status_code == 200:
-            print(f"  ✓ Portal is up at {PORTAL_URL}")
-            print(f"    Open {PORTAL_URL} in your browser to view the data!")
-            return True
-    except requests.RequestException:
-        pass
-    
-    print(f"  ✗ Portal not reachable at {PORTAL_URL}")
+    candidates = [
+        ("Portal", PORTAL_URL, "/health"),
+        ("Frontend", FRONTEND_URL, "/"),
+    ]
+
+    for label, base_url, path in candidates:
+        try:
+            resp = requests.get(f"{base_url}{path}", timeout=3)
+            if resp.status_code < 400:
+                print(f"  ✓ {label} is up at {base_url}")
+                print(f"    Open {base_url} in your browser to view the data!")
+                return True
+        except requests.RequestException:
+            continue
+
+    print(f"  ✗ Portal/frontend not reachable at {PORTAL_URL} or {FRONTEND_URL}")
     return False
 
 
@@ -320,7 +413,7 @@ def main() -> None:
         verify_clickhouse(sent)
         print()
 
-        print("Step 4: Checking Portal...")
+        print("Step 4: Checking Portal / Frontend...")
         verify_portal()
 
     print("\n═══════════════════════════════════════════════════════════")
@@ -332,6 +425,7 @@ def main() -> None:
     print(f"                     → Tail Sample → Route → Redpanda → ClickHouse\n")
     print("  View your data:")
     print(f"    Portal:       {PORTAL_URL}")
+    print(f"    Frontend:     {FRONTEND_URL}")
     print(f"    Grafana:      http://localhost:15015")
     print(f"    Redpanda UI:  {REDPANDA_CONSOLE_URL}")
     print(f"    ClickHouse:   {CLICKHOUSE_URL}")

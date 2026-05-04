@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+default_port="${CLICKHOUSE_NATIVE_PORT:-15012}"
+
+for arg in "$@"; do
+    case "$arg" in
+        --port|--port=*)
+            exec /usr/bin/clickhouse-client "$@"
+            ;;
+    esac
+done
+
+exec /usr/bin/clickhouse-client --port "$default_port" "$@"

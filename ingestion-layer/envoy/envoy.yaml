@@ -13,21 +13,7 @@ static_resources:
       # Per-listener connection limit — prevents resource exhaustion (DoS mitigation)
       per_connection_buffer_limit_bytes: 1048576   # 1 MiB
       filter_chains:
-        - transport_socket:
-            name: envoy.transport_sockets.tls
-            typed_config:
-              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
-              require_client_certificate: true
-              common_tls_context:
-                tls_certificates:
-                  - certificate_chain:
-                      filename: /etc/envoy/certs/server.crt
-                    private_key:
-                      filename: /etc/envoy/certs/server.key
-                validation_context:
-                  trusted_ca:
-                    filename: /etc/envoy/certs/ca.crt
-          filters:
+        - filters:
             - name: envoy.filters.network.http_connection_manager
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager

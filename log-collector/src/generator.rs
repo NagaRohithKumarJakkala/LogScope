@@ -786,7 +786,7 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
                  .severity_text = \"INFO\"\n\
                  .severity = \"info\"\n\
                  .status_code = 0\n\
-                 .host_name = to_string!(.vm_id)\n\
+                 .host_name = .vm_id\n\
              }} else {{\n\
                  if vm_id_from_env != \"\" {{\n\
                      .vm_id = vm_id_from_env\n\

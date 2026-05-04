@@ -2,6 +2,8 @@ use crate::config::{Config, Source};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 //////////////////////////////////////////////////////////
 // 🔐 COMPREHENSIVE PII MASKING VRL
@@ -1144,6 +1146,22 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
             Source::Syslog { port, .. } => {
                 ports.insert(format!("\"{}:{}\"", host_port_for(*port), port));
             }
+            Source::Nginx {
+                access_log,
+                error_log,
+                ..
+            } => {
+                for path in [access_log.as_deref(), error_log.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let (host_path, container_path) = file_source_mount(path);
+                    let vol = format!("            - {}:{}:ro", host_path, container_path);
+                    if !volumes.iter().any(|v| v == &vol) {
+                        volumes.push(vol);
+                    }
+                }
+            }
             Source::File { path, read_from: _, .. } => {
                 if !path.starts_with("/demo") {
                     let (host_path, container_path) = file_source_mount(path);
@@ -1187,12 +1205,47 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
         .map(|s| s.as_str())
         .unwrap_or("512M");
 
-        let content = format!(
-                r#"
-services:
-    vector:
-        image: timberio/vector:latest-alpine
+    let cert_init_service = if has_tls_sink {
+        r#"
+    cert-init:
+        image: alpine:3.20
+        working_dir: /work
         volumes:
+            - ./:/work
+        command:
+            - /bin/sh
+            - -lc
+            - >
+              if [ "${AUTO_GENERATE_CERTS:-true}" = "true" ]; then
+                if [ -f ./generate-certs.sh ]; then
+                  sh ./generate-certs.sh ./certs;
+                elif [ -f ./certs/generate-certs.sh ]; then
+                  sh ./certs/generate-certs.sh ./certs;
+                else
+                  echo "[g17] cert generator script not found";
+                  exit 1;
+                fi;
+              else
+                echo "[g17] AUTO_GENERATE_CERTS=false, skipping cert generation";
+              fi
+        restart: "no"
+"#
+    } else {
+        ""
+    };
+
+    let vector_depends_on = if has_tls_sink {
+        "        depends_on:\n            cert-init:\n                condition: service_completed_successfully\n"
+    } else {
+        ""
+    };
+
+    let content = format!(
+        r#"
+services:
+{cert_init_service}    vector:
+        image: timberio/vector:latest-alpine
+{vector_depends_on}        volumes:
 {volumes}
         extra_hosts:
             - "host.docker.internal:host-gateway"
@@ -1208,11 +1261,13 @@ services:
                     memory: {memory}
         restart: unless-stopped
         "#,
-                volumes = volumes_yaml,
-                ports = ports_yaml,
-                cpus = cpus,
-                memory = memory
-        );
+        cert_init_service = cert_init_service,
+        vector_depends_on = vector_depends_on,
+        volumes = volumes_yaml,
+        ports = ports_yaml,
+        cpus = cpus,
+        memory = memory
+    );
 
     fs::write("docker-compose.yml", content)?;
     Ok(())
@@ -1304,6 +1359,14 @@ pub fn generate_env(cfg: &Config) -> anyhow::Result<()> {
         env.push_str(&format!("SINK_{}={}\n", i, sink.endpoint));
     }
 
+    let has_tls_sink = cfg
+        .sinks
+        .iter()
+        .any(|sink| sink.tls.as_ref().and_then(|tls| tls.enabled).unwrap_or(false));
+    if has_tls_sink {
+        env.push_str("AUTO_GENERATE_CERTS=true\n");
+    }
+
     if let Some(vm_cfg) = cfg.vm_monitoring.as_ref().filter(|m| m.enabled) {
         env.push_str("\n# VM heartbeat identity\n");
         env.push_str(&format!(
@@ -1320,4 +1383,175 @@ pub fn generate_env(cfg: &Config) -> anyhow::Result<()> {
 
     fs::write(".env", env)?;
     Ok(())
+}
+
+pub fn generate_tls_assets_script(cfg: &Config) -> anyhow::Result<()> {
+        let has_tls_sink = cfg
+                .sinks
+                .iter()
+                .any(|sink| sink.tls.as_ref().and_then(|tls| tls.enabled).unwrap_or(false));
+
+        if !has_tls_sink {
+                return Ok(());
+        }
+
+        let has_mtls_sink = cfg.sinks.iter().any(|sink| {
+                let tls = match &sink.tls {
+                        Some(tls) if tls.enabled.unwrap_or(false) => tls,
+                        _ => return false,
+                };
+
+                tls.crt_file.as_ref().map(|v| !v.trim().is_empty()).unwrap_or(false)
+                        && tls.key_file.as_ref().map(|v| !v.trim().is_empty()).unwrap_or(false)
+        });
+
+        let default_host = cfg
+                .sinks
+                .iter()
+                .find_map(|sink| extract_sink_host(&sink.endpoint))
+                .unwrap_or_else(|| "localhost".to_string());
+
+        let _ = fs::create_dir_all("certs");
+
+        let script = format!(
+                r#"#!/usr/bin/env sh
+set -eu
+
+CERT_DIR="${{1:-./certs}}"
+CERT_HOST="${{CERT_HOST:-{default_host}}}"
+CERT_DAYS="${{CERT_DAYS:-825}}"
+MTLS_ENABLED="${{MTLS_ENABLED:-{mtls_enabled}}}"
+
+mkdir -p "$CERT_DIR"
+
+echo "[g17] generating CA in $CERT_DIR"
+openssl genrsa -out "$CERT_DIR/ca.key" 4096
+openssl req -x509 -new -nodes \
+    -key "$CERT_DIR/ca.key" \
+    -sha256 \
+    -days "$CERT_DAYS" \
+    -subj "/CN=g17-local-ca" \
+    -out "$CERT_DIR/ca.crt"
+
+echo "[g17] generating server certificate for $CERT_HOST"
+openssl genrsa -out "$CERT_DIR/server.key" 2048
+openssl req -new \
+    -key "$CERT_DIR/server.key" \
+    -subj "/CN=$CERT_HOST" \
+    -out "$CERT_DIR/server.csr"
+
+SAN_TYPE="DNS"
+if echo "$CERT_HOST" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    SAN_TYPE="IP"
+fi
+
+cat > "$CERT_DIR/server.ext" <<EOF
+authorityKeyIdentifier=keyid,issuer
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=$SAN_TYPE:$CERT_HOST
+EOF
+
+openssl x509 -req \
+    -in "$CERT_DIR/server.csr" \
+    -CA "$CERT_DIR/ca.crt" \
+    -CAkey "$CERT_DIR/ca.key" \
+    -CAcreateserial \
+    -out "$CERT_DIR/server.crt" \
+    -days "$CERT_DAYS" \
+    -sha256 \
+    -extfile "$CERT_DIR/server.ext"
+
+if [ "$MTLS_ENABLED" = "true" ]; then
+    echo "[g17] mTLS enabled: generating client cert/key"
+    openssl genrsa -out "$CERT_DIR/client.key" 2048
+    openssl req -new \
+        -key "$CERT_DIR/client.key" \
+        -subj "/CN=g17-client" \
+        -out "$CERT_DIR/client.csr"
+
+    cat > "$CERT_DIR/client.ext" <<EOF
+authorityKeyIdentifier=keyid,issuer
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+EOF
+
+    openssl x509 -req \
+        -in "$CERT_DIR/client.csr" \
+        -CA "$CERT_DIR/ca.crt" \
+        -CAkey "$CERT_DIR/ca.key" \
+        -CAcreateserial \
+        -out "$CERT_DIR/client.crt" \
+        -days "$CERT_DAYS" \
+        -sha256 \
+        -extfile "$CERT_DIR/client.ext"
+
+    chmod 600 "$CERT_DIR/client.key"
+fi
+
+chmod 600 "$CERT_DIR/ca.key" "$CERT_DIR/server.key"
+rm -f "$CERT_DIR/server.csr" "$CERT_DIR/server.ext" "$CERT_DIR/client.csr" "$CERT_DIR/client.ext"
+
+echo "[g17] done"
+echo "  CA:      $CERT_DIR/ca.crt"
+echo "  Server:  $CERT_DIR/server.crt"
+if [ "$MTLS_ENABLED" = "true" ]; then
+    echo "  Client:  $CERT_DIR/client.crt"
+    echo "  Key:     $CERT_DIR/client.key"
+fi
+"#,
+                default_host = default_host,
+                mtls_enabled = if has_mtls_sink { "true" } else { "false" },
+        );
+
+        let mut wrote = false;
+        let mut last_err: Option<std::io::Error> = None;
+
+        for path in ["certs/generate-certs.sh", "generate-certs.sh"] {
+            match fs::write(path, &script) {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        let perms = fs::Permissions::from_mode(0o755);
+                        fs::set_permissions(path, perms)?;
+                    }
+                    wrote = true;
+                    break;
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                }
+            }
+        }
+
+        if wrote {
+            Ok(())
+        } else {
+            Err(last_err
+                .map(anyhow::Error::from)
+                .unwrap_or_else(|| anyhow::anyhow!("failed to write TLS cert generation script")))
+        }
+}
+
+fn extract_sink_host(endpoint: &str) -> Option<String> {
+        let endpoint = endpoint.trim();
+        if endpoint.is_empty() {
+                return None;
+        }
+
+        if let Some(without_scheme) = endpoint
+                .strip_prefix("https://")
+                .or_else(|| endpoint.strip_prefix("http://"))
+        {
+                let host_port = without_scheme.split('/').next()?;
+                return Some(host_port.split(':').next().unwrap_or(host_port).to_string());
+        }
+
+        if endpoint.contains(':') {
+                return Some(endpoint.split(':').next().unwrap_or(endpoint).to_string());
+        }
+
+        Some(endpoint.to_string())
 }

@@ -598,7 +598,17 @@ if confirm {
         generator::generate_vector_config(&cfg)?;
         generator::generate_docker_compose(&cfg)?;
         generator::generate_env(&cfg)?;
+        generator::generate_tls_assets_script(&cfg)?;
         println!("Generated vector.toml, docker-compose.yml and .env");
+
+        let has_tls = cfg
+            .sinks
+            .iter()
+            .any(|sink| sink.tls.as_ref().and_then(|tls| tls.enabled).unwrap_or(false));
+        if has_tls {
+            println!("TLS is enabled for at least one sink.");
+            println!("Run ./certs/generate-certs.sh (or ./generate-certs.sh if certs is not writable) to generate certs.");
+        }
     }
 } else {
     println!("Aborted. Config not saved.");

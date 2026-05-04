@@ -484,7 +484,7 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
     }
 
     ////////////////////////////////////////////////////////
-    // PROCESS DETECTION
+    // Note: detection limited to core ingress types (OTel, Syslog)
     ////////////////////////////////////////////////////////
 
     if is_process_running("postgres") {
@@ -821,19 +821,6 @@ pub fn detect_sources(path: &str) -> anyhow::Result<()> {
 }
 
 use std::process::Command;
-
-fn is_process_running(name: &str) -> bool {
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(format!("ps aux | grep {} | grep -v grep", name))
-        .output();
-
-    if let Ok(out) = output {
-        !out.stdout.is_empty()
-    } else {
-        false
-    }
-}
 
 fn find_first_free_port(preferred: u16, used: &HashSet<u16>) -> u16 {
     if !used.contains(&preferred) {

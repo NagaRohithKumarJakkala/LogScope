@@ -107,20 +107,11 @@ pub trait SourcePlugin {
 }
 
 pub fn available_plugins() -> Vec<Box<dyn SourcePlugin>> {
+    // Only expose the minimal source types via the interactive wizard
     vec![
         Box::new(otel::OTelPlugin),
         Box::new(syslog::SyslogPlugin),
         Box::new(file::FilePlugin),
-        Box::new(postgres::PostgresPlugin),
-        Box::new(mysql::MySqlPlugin),
-        Box::new(redis::RedisPlugin),
-        Box::new(mongodb::MongoDbPlugin),
-        Box::new(nodejs::NodeJsPlugin),
-        Box::new(nginx::NginxPlugin),
-        Box::new(docker_logs::DockerLogsPlugin),
-        Box::new(kafka::KafkaPlugin),
-        Box::new(elasticsearch::ElasticsearchPlugin),
-        Box::new(datadog::DatadogPlugin),
     ]
 }
 

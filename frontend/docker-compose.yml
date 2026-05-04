@@ -6,10 +6,10 @@ services:
     container_name: idop-prototype-frontend
     restart: unless-stopped
     ports:
-      - "${PROTOTYPE_FRONTEND_PORT:-15000}:4000"
+      - "${PROTOTYPE_FRONTEND_PORT:-15000}:${PROTOTYPE_FRONTEND_PORT:-15000}"
     environment:
       NODE_ENV: production
-      PORT: 4000
+      PORT: ${PROTOTYPE_FRONTEND_PORT:-15000}
       AUTH_PROVIDER: ${AUTH_PROVIDER:-local}
       AUTH_USERNAME: ${AUTH_USERNAME:-admin}
       AUTH_PASSWORD: ${AUTH_PASSWORD:-admin}

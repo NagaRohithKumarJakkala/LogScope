@@ -531,7 +531,7 @@ input,select{font-family:var(--font)}
       <iframe id="frameOverview" class="grafana-frame" src="about:blank"></iframe>
     </div>
     <p style="margin-top:12px;font-size:.8rem;color:var(--muted)">
-      Open full Grafana: <a id="grafanaLink" href="http://localhost:3000" target="_blank">http://localhost:3000 &nearr;</a>
+      Open full Grafana: <a id="grafanaLink" href="http://localhost:15015" target="_blank">http://localhost:15015 &nearr;</a>
     </p>
   </section>
 
@@ -542,37 +542,37 @@ input,select{font-family:var(--font)}
       <div class="section-line"></div>
     </div>
     <div class="service-links">
-      <a class="svc-link" href="http://localhost:3000" target="_blank">
+      <a class="svc-link" href="http://localhost:15015" target="_blank">
         <div class="icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--orange)" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
         </div>
         <div><div class="name">Grafana</div><div class="desc">Dashboards & Visualization</div></div>
       </a>
-      <a class="svc-link" href="http://localhost:9093" target="_blank">
+      <a class="svc-link" href="http://localhost:15016" target="_blank">
         <div class="icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
         </div>
         <div><div class="name">Alertmanager</div><div class="desc">Alert Routing & Silences</div></div>
       </a>
-      <a class="svc-link" href="http://localhost:9090" target="_blank">
+      <a class="svc-link" href="http://localhost:15014" target="_blank">
         <div class="icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--yellow)" stroke-width="2" stroke-linecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
         </div>
         <div><div class="name">Prometheus</div><div class="desc">Metrics & Targets</div></div>
       </a>
-      <a class="svc-link" href="http://localhost:8080" target="_blank">
+      <a class="svc-link" href="http://localhost:15010" target="_blank">
         <div class="icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         </div>
         <div><div class="name">Redpanda Console</div><div class="desc">Kafka Topics & Messages</div></div>
       </a>
-      <a class="svc-link" href="http://localhost:8081" target="_blank">
+      <a class="svc-link" href="http://localhost:15013" target="_blank">
         <div class="icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-linecap="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         </div>
         <div><div class="name">Flink</div><div class="desc">Stream Processing Jobs</div></div>
       </a>
-      <a class="svc-link" href="http://localhost:8123/play" target="_blank">
+      <a class="svc-link" href="http://localhost:15011/play" target="_blank">
         <div class="icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
         </div>
@@ -595,7 +595,7 @@ input,select{font-family:var(--font)}
    ══════════════════════════════════════════════════════════ */
 
 // ── Config ──────────────────────────────────────────────
-const GRAFANA_URL = 'http://localhost:3000';
+const GRAFANA_URL = 'http://localhost:15015';
 const CH_PROXY   = '/api/ch/';
 const AM_PROXY   = '/api/alerts/';
 const REFRESH_MS = 10000;

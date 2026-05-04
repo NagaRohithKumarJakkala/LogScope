@@ -18,7 +18,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV HOSTNAME=0.0.0.0
-ENV PORT=4000
+ENV PORT=15000
 
 RUN addgroup -S nextjs && adduser -S nextjs -G nextjs
 
@@ -31,5 +31,5 @@ COPY --from=builder --chown=nextjs:nextjs /app/public ./public
 COPY --from=builder --chown=nextjs:nextjs /app/next.config.mjs ./next.config.mjs
 
 USER nextjs
-EXPOSE 4000
+EXPOSE 15000
 CMD ["npm", "run", "start"]

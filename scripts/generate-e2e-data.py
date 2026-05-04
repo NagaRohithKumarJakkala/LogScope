@@ -37,9 +37,11 @@ except ImportError:
 EDGE_OTLP_HTTP = "http://localhost:4318/v1/logs"
 EDGE_HTTP_JSON = "http://localhost:4317"
 AGGREGATOR_HTTP = "http://localhost:15005"
-CLICKHOUSE_URL = "http://localhost:15011"
+CLICKHOUSE_URL = os.getenv("CLICKHOUSE_URL", "http://localhost:15011")
+CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
+CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "changeme")
 PORTAL_URL = "http://localhost:7000"
-REDPANDA_CONSOLE_URL = f"http://localhost:{os.getenv('REDPANDA_CONSOLE_HOST_PORT', '8080')}"
+REDPANDA_CONSOLE_URL = f"http://localhost:{os.getenv('REDPANDA_CONSOLE_HOST_PORT', '15010')}"
 
 # ── Data Templates ──
 SERVICES = [
@@ -203,13 +205,18 @@ def send_to_edge_http(events: List[Dict[str, Any]]) -> int:
 def verify_clickhouse(expected_count: int, timeout: int = 30) -> bool:
     """Query ClickHouse to verify data arrived in the cold path table."""
     print(f"\n  Waiting up to {timeout}s for data to appear in ClickHouse...")
-    query = "SELECT count() as cnt FROM telemetry.telemetry_cold"
+    query = "SELECT count() as cnt FROM telemetry.logs"
 
     for _ in range(timeout):
         try:
             resp = requests.get(
                 CLICKHOUSE_URL,
-                params={"query": query, "default_format": "JSON"},
+                params={
+                    "query": query,
+                    "default_format": "JSON",
+                    "user": CLICKHOUSE_USER,
+                    "password": CLICKHOUSE_PASSWORD,
+                },
                 timeout=5
             )
             if resp.status_code == 200:
@@ -217,18 +224,23 @@ def verify_clickhouse(expected_count: int, timeout: int = 30) -> bool:
                 count = int(data["data"][0]["cnt"])
                 
                 if count > 0:
-                    print(f"  ✓ ClickHouse has {count} rows in telemetry_cold")
+                    print(f"  ✓ ClickHouse has {count} rows in telemetry.logs")
 
                     # Show sample data
                     sample_q = (
                         "SELECT service_name, severity_text, tenant_id, "
                         "substring(body, 1, 80) as body_preview "
-                        "FROM telemetry.telemetry_cold "
+                        "FROM telemetry.logs "
                         "ORDER BY timestamp DESC LIMIT 5"
                     )
                     sample_resp = requests.get(
                         CLICKHOUSE_URL,
-                        params={"query": sample_q, "default_format": "PrettyCompact"},
+                        params={
+                            "query": sample_q,
+                            "default_format": "PrettyCompact",
+                            "user": CLICKHOUSE_USER,
+                            "password": CLICKHOUSE_PASSWORD,
+                        },
                         timeout=5
                     )
                     if sample_resp.status_code == 200:
@@ -320,7 +332,7 @@ def main() -> None:
     print(f"                     → Tail Sample → Route → Redpanda → ClickHouse\n")
     print("  View your data:")
     print(f"    Portal:       {PORTAL_URL}")
-    print(f"    Grafana:      http://localhost:3000")
+    print(f"    Grafana:      http://localhost:15015")
     print(f"    Redpanda UI:  {REDPANDA_CONSOLE_URL}")
     print(f"    ClickHouse:   {CLICKHOUSE_URL}")
     print("═══════════════════════════════════════════════════════════")

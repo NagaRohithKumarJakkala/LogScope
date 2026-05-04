@@ -100,7 +100,7 @@
 │       ├── feature_store.py    # Redis-backed rolling feature store
 │       └── drift_monitor.py    # Evidently AI drift detection
 │
-├── Prototype_Frontend/         # Next.js 16 Observability Frontend (port 4000)
+├── Prototype_Frontend/         # Next.js 16 Observability Frontend (port 15000)
 │   ├── app/                    # App Router pages (logs, dashboard, alerts, metrics, traces)
 │   ├── components/             # shadcn/ui components
 │   ├── lib/api/                # Server-side query helpers
@@ -207,7 +207,7 @@ python3 scripts/test_e2e_full.py   # 27 tests across all components
 ```bash
 cd Prototype_Frontend
 pnpm install
-pnpm dev             # Starts on http://localhost:4000
+pnpm dev             # Starts on http://localhost:15000
 ```
 
 ### Run individual layers
@@ -222,13 +222,13 @@ cd ingestion-layer && make up && make test
 
 ### Port conflict mitigation
 
-- `REDPANDA_CONSOLE_HOST_PORT` defaults to `8080` (Redpanda Console)
+- Redpanda Console defaults to `15010`
 - `LEGACY_SERVER_HOST_PORT` defaults to `8084` in both unified and standalone edge compose files
 
 If a host port is occupied, override at runtime:
 
 ```bash
-REDPANDA_CONSOLE_HOST_PORT=28080 LEGACY_SERVER_HOST_PORT=28084 docker compose up -d
+LEGACY_SERVER_HOST_PORT=28084 docker compose up -d
 ```
 
 ### Key URLs
@@ -238,18 +238,18 @@ REDPANDA_CONSOLE_HOST_PORT=28080 LEGACY_SERVER_HOST_PORT=28084 docker compose up
 | OTLP gRPC (edge) | `localhost:4317` | Send telemetry here |
 | OTLP HTTP (edge) | `localhost:4318` | |
 | Edge Agent API | http://localhost:8688/health | Remapped from 8686 |
-| Vector Aggregator API | http://localhost:8686/health | |
-| Envoy Admin | http://localhost:9901/ready | |
-| Redpanda Console | http://localhost:${REDPANDA_CONSOLE_HOST_PORT:-8080} | Kafka topic UI |
-| ClickHouse HTTP | http://localhost:8123 | SQL queries |
+| Vector Aggregator API | http://localhost:15003/health | |
+| Envoy Admin | http://localhost:15002/ready | |
+| Redpanda Console | http://localhost:15010 | Kafka topic UI |
+| ClickHouse HTTP | http://localhost:15011 | SQL queries |
 | Milvus gRPC | `localhost:${MILVUS_PORT:-19530}` | Vector storage for processed ML vectors |
 | ML Service | http://localhost:8000 | `/enrich-log`, `/predict`, `/health`, `/model-info` |
-| Flink Web UI | http://localhost:8081 | Job dashboard (2 jobs: Hot Path + ML Enrichment) |
-| Prometheus | http://localhost:9090 | |
-| Grafana | http://localhost:3000 | admin / admin |
-| Alertmanager | http://localhost:9093 | |
+| Flink Web UI | http://localhost:15013 | Job dashboard (2 jobs: Hot Path + ML Enrichment) |
+| Prometheus | http://localhost:15014 | |
+| Grafana | http://localhost:15015 | admin / admin |
+| Alertmanager | http://localhost:15016 | |
 | Portal (nginx) | http://localhost:7000 | Grafana embeds |
-| Prototype_Frontend | http://localhost:4000 | Next.js UI (pnpm dev) |
+| Prototype_Frontend | http://localhost:15000 | Next.js UI (pnpm dev) |
 
 ## Prototype_Frontend
 
@@ -277,11 +277,11 @@ REDPANDA_CONSOLE_HOST_PORT=28080 LEGACY_SERVER_HOST_PORT=28084 docker compose up
 
 | Variable | Default | Service |
 |----------|---------|---------|
-| `CLICKHOUSE_URL` | `http://localhost:8123` | ClickHouse HTTP API |
-| `PROMETHEUS_URL` | `http://localhost:9090` | Prometheus |
-| `ALERTMANAGER_URL` | `http://localhost:9093` | Alertmanager |
-| `FLINK_URL` | `http://localhost:8081` | Flink REST API |
-| `GRAFANA_URL` | `http://localhost:3000` | Grafana |
+| `CLICKHOUSE_URL` | `http://localhost:15011` | ClickHouse HTTP API |
+| `PROMETHEUS_URL` | `http://localhost:15014` | Prometheus |
+| `ALERTMANAGER_URL` | `http://localhost:15016` | Alertmanager |
+| `FLINK_URL` | `http://localhost:15013` | Flink REST API |
+| `GRAFANA_URL` | `http://localhost:15015` | Grafana |
 
 ## Universal Telemetry Schema
 
@@ -337,25 +337,25 @@ Flink aggregates telemetry into 5-minute windows per (tenant, service) and calls
 | Vector Edge TCP JSON | 9001 | 9001 | |
 | Vector Edge API | **8688** | 8686 | Remapped to avoid aggregator clash |
 | Legacy Mock Server | `${LEGACY_SERVER_HOST_PORT:-8084}` | 8084 | Host port is configurable |
-| Envoy Ingress | 10000 | 10000 | |
-| Envoy Admin | 9901 | 9901 | |
-| Vector Aggregator API | 8686 | 8686 | |
-| Vector Aggregator OTLP gRPC | **14317** | 4317 | External port remapped |
-| Vector Aggregator HTTP JSON | 8687 | 8687 | |
-| Redpanda Kafka (external) | 19092 | 9092 | |
-| Redpanda Console | `${REDPANDA_CONSOLE_HOST_PORT:-8080}` | 8080 | Host port is configurable |
-| Redpanda Admin | 9644 | 9644 | |
-| ClickHouse HTTP | 8123 | 8123 | |
-| ClickHouse Native TCP | **19000** | 9000 | Remapped; port 9000 used by aggregator |
+| Envoy Ingress | 15001 | 15001 | |
+| Envoy Admin | 15002 | 15002 | |
+| Vector Aggregator API | 15003 | 15003 | |
+| Vector Aggregator OTLP gRPC | 15004 | 15004 | |
+| Vector Aggregator HTTP JSON | 15005 | 15005 | |
+| Redpanda Kafka (external) | 15006 | 15006 | |
+| Redpanda Console | 15010 | 15010 | |
+| Redpanda Admin | 15009 | 15009 | |
+| ClickHouse HTTP | 15011 | 15011 | |
+| ClickHouse Native TCP | 15012 | 15012 | |
 | ML Service (nginx LB) | 8000 | 8000 | `/enrich-log`, `/predict`, `/health` |
 | Milvus gRPC | `${MILVUS_PORT:-19530}` | 19530 | Vector database |
 | Milvus HTTP | `${MILVUS_HTTP_PORT:-9091}` | 9091 | Health check |
-| Flink JobManager UI | 8081 | 8081 | |
-| Prometheus | 9090 | 9090 | |
-| Grafana | 3000 | 3000 | |
-| Alertmanager | 9093 | 9093 | |
+| Flink JobManager UI | 15013 | 15013 | |
+| Prometheus | 15014 | 15014 | |
+| Grafana | 15015 | 15015 | |
+| Alertmanager | 15016 | 15016 | |
 | Portal (nginx) | 7000 | 7000 | |
-| Prototype_Frontend (dev) | 4000 | - | `pnpm dev` |
+| Prototype_Frontend (dev) | 15000 | - | `pnpm dev` |
 
 ## Makefile Reference (root)
 

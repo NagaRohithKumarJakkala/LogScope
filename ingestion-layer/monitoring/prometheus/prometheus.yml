@@ -8,7 +8,7 @@ global:
 alerting:
   alertmanagers:
     - static_configs:
-        - targets: ["alertmanager:9093"]
+        - targets: ["alertmanager:15016"]
 
 rule_files:
   - /etc/prometheus/alert-rules.yml
@@ -41,10 +41,10 @@ scrape_configs:
   # Envoy metrics
   - job_name: "envoy"
     static_configs:
-      - targets: ["envoy:9901"]
+      - targets: ["envoy:15002"]
     metrics_path: /stats/prometheus
 
   # Prometheus self-scrape
   - job_name: "prometheus"
     static_configs:
-      - targets: ["localhost:9090"]
+      - targets: ["localhost:15014"]

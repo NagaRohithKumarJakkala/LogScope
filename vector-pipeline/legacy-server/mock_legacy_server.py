@@ -1,4 +1,5 @@
 import json
+import os
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -93,9 +94,10 @@ class MockLogHandler(BaseHTTPRequestHandler):
 
 
 def run_server():
-    server = HTTPServer(("0.0.0.0", 8084), MockLogHandler)
+    port = int(os.getenv("PORT", "8084"))
+    server = HTTPServer(("0.0.0.0", port), MockLogHandler)
     print("Mock Legacy Log Server running")
-    print("Endpoint: http://localhost:8084/legacy-logs")
+    print(f"Endpoint: http://localhost:{port}/legacy-logs")
     server.serve_forever()
 
 

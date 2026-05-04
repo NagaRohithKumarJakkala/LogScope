@@ -1,4 +1,7 @@
-use crate::config::{BufferConfig, Config, Resources, Route, Sink, SinkDeliveryMode, Source, TLSConfig, Transforms, VMMonitoring};
+use crate::config::{
+    BufferConfig, Config, MongoDbMode, Resources, Route, Sink, SinkDeliveryMode, Source,
+    TLSConfig, Transforms, VMMonitoring,
+};
 use crate::plugins::{self, source_kind};
 use crate::generator;
 use anyhow::Result;
@@ -66,10 +69,37 @@ fn source_label(source: &Source) -> String {
         Source::MySql { path, .. } => {
             format!("mysql (path={})", path.as_deref().unwrap_or("/var/log/mysql/*.log"))
         }
-        Source::MongoDb { path, .. } => format!(
-            "mongodb (path={})",
-            path.as_deref().unwrap_or("/var/log/mongodb/mongod.log")
-        ),
+        Source::MongoDb {
+            mode,
+            path,
+            local_path,
+            container_name,
+            ssh_host,
+            ssh_port,
+            remote_log_path,
+            ..
+        } => {
+            let selected_mode = mode.clone().unwrap_or(MongoDbMode::LocalFile);
+            match selected_mode {
+                MongoDbMode::LocalFile => format!(
+                    "mongodb (local_file path={})",
+                    local_path
+                        .as_deref()
+                        .or(path.as_deref())
+                        .unwrap_or("/var/log/mongo/mongo.log")
+                ),
+                MongoDbMode::DockerContainer => format!(
+                    "mongodb (docker_container name={})",
+                    container_name.as_deref().unwrap_or("mongodb")
+                ),
+                MongoDbMode::RemoteSsh => format!(
+                    "mongodb (remote_ssh {}:{} path={})",
+                    ssh_host.as_deref().unwrap_or("unknown-host"),
+                    ssh_port.unwrap_or(22),
+                    remote_log_path.as_deref().unwrap_or("/var/log/mongo/mongo.log")
+                ),
+            }
+        }
         Source::Redis { path, .. } => format!(
             "redis (path={})",
             path.as_deref().unwrap_or("/var/log/redis/redis-server.log")
@@ -314,7 +344,7 @@ pub fn run() -> Result<()> {
                 ("http", Some(SinkDeliveryMode::Internet)) => "https://your-public-domain-or-ip".into(),
                 ("http", _) => "http://host.docker.internal:15005".into(),
                 ("loki", _) => "http://localhost:3100".into(),
-                ("socket", _) => "127.0.0.1:9000".into(),
+                ("socket", _) => "127.0.0.1:15017".into(),
                 ("console", _) => "stdout".into(),
                 _ => String::new(),
             })

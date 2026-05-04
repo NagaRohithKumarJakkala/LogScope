@@ -52,11 +52,11 @@ public class HotPathJob {
         final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
 
         // Configuration
-        String brokers = params.get("brokers", "redpanda:9092");
+        String brokers = params.get("brokers", "redpanda:15006");
         String hotTopic = params.get("hot-topic", "telemetry-hot");
         String mlFeaturesTopic = params.get("ml-features-topic", "telemetry-ml-features");
         String alertsTopic = params.get("alerts-topic", "alerts-critical");
-        String clickhouseUrl = params.get("clickhouse-url", "jdbc:clickhouse://clickhouse:8123/telemetry");
+        String clickhouseUrl = params.get("clickhouse-url", "jdbc:clickhouse://clickhouse:15011/telemetry");
         int parallelism = params.getInt("parallelism", 4);
 
         env.setParallelism(parallelism);

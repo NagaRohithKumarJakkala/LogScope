@@ -198,7 +198,7 @@ g17 dashboard
 Open:
 
 ```
-http://localhost:3000
+http://localhost:15015
 ```
 
 ---

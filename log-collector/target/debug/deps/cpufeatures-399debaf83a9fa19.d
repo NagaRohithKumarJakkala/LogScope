@@ -1,0 +1,6 @@
+/home/rohith/SWE_Final_Collection_Layer_G17/log-collector/target/debug/deps/cpufeatures-399debaf83a9fa19.d: /home/rohith/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cpufeatures-0.2.17/src/lib.rs /home/rohith/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cpufeatures-0.2.17/src/x86.rs
+
+/home/rohith/SWE_Final_Collection_Layer_G17/log-collector/target/debug/deps/libcpufeatures-399debaf83a9fa19.rmeta: /home/rohith/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cpufeatures-0.2.17/src/lib.rs /home/rohith/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cpufeatures-0.2.17/src/x86.rs
+
+/home/rohith/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cpufeatures-0.2.17/src/lib.rs:
+/home/rohith/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cpufeatures-0.2.17/src/x86.rs:

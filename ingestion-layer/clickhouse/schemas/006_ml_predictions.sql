@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS telemetry.ml_predictions_kafka
 )
 ENGINE = Kafka
 SETTINGS
-    kafka_broker_list      = 'redpanda:9092',
+    kafka_broker_list      = 'redpanda:15006',
     kafka_topic_list       = 'ml-predictions',
     kafka_group_name       = 'clickhouse-ml-predictions-consumer',
     kafka_format           = 'JSONEachRow',
@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS telemetry.ml_predictions
 ENGINE = MergeTree
 PARTITION BY (toYYYYMMDD(predicted_at), tenant_id)
 ORDER BY (tenant_id, service_name, predicted_at)
-TTL predicted_at + INTERVAL 30 DAY
+TTL toDateTime(predicted_at) + INTERVAL 30 DAY
 SETTINGS index_granularity = 8192;
 
 -- ─────────────────────────────────────────────────────────────────────────────

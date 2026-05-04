@@ -577,7 +577,7 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
     ////////////////////////////////////////////////////////
     out.push_str("[api]\n");
     out.push_str("enabled    = true\n");
-    out.push_str("address    = \"0.0.0.0:8686\"\n");
+    out.push_str("address    = \"0.0.0.0:15018\"\n");
     out.push_str("playground = false\n\n");
 
     ////////////////////////////////////////////////////////
@@ -606,7 +606,7 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
     // Always include a local HTTP source used by `g17 test` for smoke testing.
     out.push_str("[sources.g17_test_http]\n");
     out.push_str("type = \"http_server\"\n");
-    out.push_str("address = \"0.0.0.0:9000\"\n");
+    out.push_str("address = \"0.0.0.0:15017\"\n");
     out.push_str("decoding.codec = \"json\"\n\n");
 
     ctx.legacy_inputs.push("g17_test_http");
@@ -1116,12 +1116,7 @@ pub fn generate_vector_config(cfg: &Config) -> anyhow::Result<()> {
 
 pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
     fn host_port_for(container_port: u16) -> u16 {
-        match container_port {
-            // Keep generated host ports in the 150xx range.
-            5140 => 15140,
-            8686 => 15018,
-            _ => container_port,
-        }
+        container_port
     }
 
     let mut ports = BTreeSet::new();
@@ -1131,9 +1126,9 @@ pub fn generate_docker_compose(cfg: &Config) -> anyhow::Result<()> {
         "            - ./demo:/demo".to_string(),
     ];
 
-    ports.insert("\"15018:8686\"".to_string());
+    ports.insert("\"15018:15018\"".to_string());
     // Always expose test HTTP ingress used by `g17 test`.
-    ports.insert("\"15017:9000\"".to_string());
+    ports.insert("\"15017:15017\"".to_string());
 
     for source in &cfg.sources {
         match source {

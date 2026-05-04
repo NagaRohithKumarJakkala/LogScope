@@ -3,11 +3,13 @@
 # ─────────────────────────────────────────────────────────────
 kafka:
   brokers:
-    - redpanda:9092
+    - redpanda:15006
   schemaRegistry:
     enabled: true
     urls:
-      - http://redpanda:8081
+      - http://redpanda:15008
+server:
+  listenPort: 15010
 redpanda:
   adminApi:
     enabled: true

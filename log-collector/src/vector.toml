@@ -5,7 +5,7 @@
 
 [api]
 enabled    = true
-address    = "0.0.0.0:8686"
+address    = "0.0.0.0:15018"
 playground = false
 
 # =============================================================================
@@ -15,14 +15,14 @@ playground = false
 
 [sources.syslog]
 type = "syslog"
-address = "0.0.0.0:5140"
+address = "0.0.0.0:15140"
 mode = "tcp"
 [sources.internal_metrics]
 type = "internal_metrics"
 
 [sources.g17_test_http]
 type = "http_server"
-address = "0.0.0.0:9000"
+address = "0.0.0.0:15017"
 decoding.codec = "json"
 
 # =============================================================================

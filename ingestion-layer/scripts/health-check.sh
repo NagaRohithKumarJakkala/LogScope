@@ -45,12 +45,12 @@ check_service "Schema Registry" "http://localhost:15008/subjects" || ((failures+
 
 echo ""
 echo "── ClickHouse ──"
-check_service "ClickHouse HTTP" "http://localhost:8123/ping" || ((failures++))
+check_service "ClickHouse HTTP" "http://localhost:15011/ping" || ((failures++))
 check_service "Milvus HTTP" "http://localhost:${MILVUS_HTTP_PORT:-9091}/healthz" || ((failures++))
 
 echo ""
 echo "── Apache Flink ──"
-check_service "Flink Web UI" "http://localhost:8081/overview" || ((failures++))
+check_service "Flink Web UI" "http://localhost:15013/overview" || ((failures++))
 
 echo ""
 echo "── Monitoring ──"

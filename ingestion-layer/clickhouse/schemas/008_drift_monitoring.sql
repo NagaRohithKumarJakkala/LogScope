@@ -17,5 +17,5 @@ CREATE TABLE IF NOT EXISTS telemetry.ml_drift_reports
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(observed_at)
 ORDER BY (observed_at)
-TTL observed_at + INTERVAL 30 DAY
+TTL toDateTime(observed_at) + INTERVAL 30 DAY
 SETTINGS index_granularity = 8192;

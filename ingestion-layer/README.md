@@ -200,7 +200,7 @@ curl -s http://localhost:8000/health
 docker compose exec redis redis-cli ping
 
 # Drift report row count
-curl -s "http://localhost:8123/?user=default&password=changeme&default_format=JSON" \
+curl -s "http://localhost:15011/?user=default&password=changeme&default_format=JSON" \
     -d "SELECT count() AS drift_rows FROM telemetry.ml_drift_reports"
 ```
 

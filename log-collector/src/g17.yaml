@@ -1,7 +1,7 @@
 project: proj-1
 sources:
 - type: syslog
-  port: 5140
+  port: 15140
 transforms:
   pii_masking: true
 sinks:

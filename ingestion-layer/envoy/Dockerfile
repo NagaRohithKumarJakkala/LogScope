@@ -13,13 +13,13 @@ COPY entrypoint.sh /
 RUN chmod +x /entrypoint.sh
 
 # Ingestion listener + admin API
-EXPOSE 10000 9901
+EXPOSE 15001 15002
 
 # Create certs directory with proper permissions
 RUN mkdir -p /etc/envoy/certs && chmod 755 /etc/envoy/certs
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-    CMD curl -sf http://127.0.0.1:9901/ready || exit 1
+    CMD curl -sf http://127.0.0.1:15002/ready || exit 1
 
 # Run entrypoint as root (needed for cert generation), it will exec Envoy
 ENTRYPOINT ["/entrypoint.sh"]

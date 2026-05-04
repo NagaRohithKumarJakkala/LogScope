@@ -7,7 +7,7 @@
 # Polls the legacy server every 1 second (Optimized for lower latency)
 [sources.legacy_http]
 type = "http_client"
-endpoint = "http://legacy-server:8084/legacy-logs"
+endpoint = "http://legacy-server:${LEGACY_SERVER_HOST_PORT:-8084}/legacy-logs"
 method = "GET"
 scrape_interval_secs = 1
 decoding.codec = "json"
